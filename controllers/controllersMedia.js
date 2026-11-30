@@ -13,7 +13,7 @@ import { viewerScopeFor, assertUserCanSeeMediaId } from "../services/servicesVis
 import {
   requireSeconds, optionalBoolean, optionalId, tagIdFilter, mediaTypeFilter, mediaSortFilter,
   durationRangeFilter, uploadDateRangeFilter, optionalQueryString,
-  mediaCursorFilter, mediaPageSizeFilter, encodeMediaCursor,
+  mediaCursorFilter, mediaPageSizeFilter, encodeMediaCursor, requireMediaTitle, trimmedText,
 } from "../lib/validate.js";
 import { setMediaTags, cleanTagSelection } from "../services/servicesTags.js";
 import { badRequest, notFound } from "../lib/AppError.js";
@@ -180,7 +180,7 @@ export const createMedia = async (req, res) => {
   // are cleaned up by multer itself; verified against 2.2.)
   let uploadedS3Key = null;
   try {
-    if (!title) throw badRequest("Title is required");
+    const cleanTitle = requireMediaTitle(title);
     if (!MEDIA_TYPES.includes(mediaType)) throw badRequest(`Invalid media type: "${mediaType}"`);
 
     // The filter already established the extension is one we accept; this
@@ -228,8 +228,8 @@ export const createMedia = async (req, res) => {
 
     const item = await servicesMedia.createMedia({
       uploaderId: req.user.id,
-      title,
-      description,
+      title: cleanTitle,
+      description: trimmedText(description),
       mediaType,
       s3Key,
       durationSeconds,
@@ -311,7 +311,7 @@ export const updateMedia = async (req, res) => {
 
   let item = await servicesMedia.updateMedia(req.params.id, {
     title: cleanEditedTitle(title),
-    description,
+    description: trimmedText(description),
     creatorName,
     isPublished: optionalBoolean(isPublished, "isPublished"),
     // Opening the lesson to anyone with the link (PRD COM-3b) — the manager's

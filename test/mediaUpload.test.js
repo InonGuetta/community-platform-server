@@ -122,3 +122,34 @@ test("with S3, a row that fails to save takes the uploaded object and the local 
     send.mock.restore();
   }
 });
+
+// QA 2026-11-29 §7: "שבתאי צבי חזר בגלגול " was stored with its trailing space.
+test("the title and description are stored trimmed; a title of spaces is refused", async () => {
+  let sent = null;
+  const db = stubPoolQuery(pool, (text, params) => {
+    if (/FROM users/i.test(text)) return { rows: [LECTURER] };
+    if (/INSERT INTO media_items/.test(text)) {
+      sent = params;
+      return created(params);
+    }
+    return { rows: [] };
+  });
+  try {
+    const res = await withEnv(S3_OFF, () =>
+      request(app).post("/api/media/upload").set("Cookie", `token=${token}`)
+        .field("title", "  שבתאי צבי חזר בגלגול ").field("description", " גלגולי נשמות  ")
+        .field("mediaType", "text").attach("file", book)
+    );
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(sent[1], "שבתאי צבי חזר בגלגול");
+    assert.equal(sent[2], "גלגולי נשמות");
+    if (isLocalKey(sent[4])) fs.rmSync(localPathOf(sent[4]), { force: true });
+
+    const blank = await request(app).post("/api/media/upload").set("Cookie", `token=${token}`)
+      .field("title", "   ").field("mediaType", "text").attach("file", book);
+    assert.equal(blank.status, 400);
+    assert.equal(blank.body.message, "Title is required");
+  } finally {
+    db.restore();
+  }
+});
