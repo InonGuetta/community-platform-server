@@ -384,19 +384,22 @@ export const mergeWithMetadata = (chunkRows, metaRows, limit = SEARCH_LIMIT) => 
 };
 
 const searchHybrid = async (query, scope, timing) => {
-  // Three things that need nothing from each other start together: the query's
-  // embedding, the details match, and the widened-scan transaction — whose
-  // BEGIN and SET LOCAL are two round trips to the database that used to wait
-  // for the embedding. Only the ranking statement itself waits for the vector.
-  // If the embedding fails, the transaction rolls back with it.
+  // The embedding and the details match need nothing from each other. The
+  // widened-scan transaction opens only once the vector is here: opening it
+  // earlier saved ~0.45s but held a pooled connection while OpenAI answered,
+  // and a pool emptied that way answers everything else with a 503 after
+  // connectionTimeoutMillis (QA 2026-11-29 §8).
   let t = performance.now();
-  const vectorPromise = queryVectorFor(query).then((v) => { timing.embed = performance.now() - t; return v; });
-  const metaPromise = searchMetadata(query, scope).then((rows) => { timing.meta = performance.now() - t; return rows; });
-  const resultPromise = withWideVectorScan(async (client) => client.query(
+  const [queryVector, metaRows] = await Promise.all([
+    queryVectorFor(query).then((v) => { timing.embed = performance.now() - t; return v; }),
+    searchMetadata(query, scope).then((rows) => { timing.meta = performance.now() - t; return rows; }),
+  ]);
+
+  t = performance.now();
+  const result = await withWideVectorScan((client) => client.query(
     hybridSearchSql(HYBRID_COLS, CANDIDATE_LIMIT),
-    [query, await vectorPromise, scope.courses, scope.drafts]
+    [query, queryVector, scope.courses, scope.drafts]
   ));
-  const [result, metaRows] = await Promise.all([resultPromise, metaPromise]);
   timing.db = performance.now() - t;
 
   // Rerank the candidates with GPT-4o for true relevance ordering + scoring.
