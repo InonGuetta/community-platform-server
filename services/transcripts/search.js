@@ -55,12 +55,20 @@ const RERANK_PROMPT = `אתה מדרג רלוונטיות בחיפוש. תקבל
 
 // Exported for the search inside one lesson, which asks the same question of a
 // smaller pool. `limit` is how many survive; the library-wide search keeps 30.
-export const rerankByRelevance = async (query, rows, limit = SEARCH_LIMIT) => {
-  if (rows.length === 0) return rows;
-  const list = rows
+//
+// The candidates go to the model in batches asked at the same time (QA
+// 2026-11-29 §1): one call over 40 whole chunks was ~16,000 words and most of a
+// search's 5–18 seconds. Each candidate is still scored on its own against the
+// query, on the same 0–100 scale, so the batches' scores sort together; the
+// wait is now the slowest batch, not the sum. Same words in, same cost.
+// Five a batch: measured against ten, the slowest batch came back in ~1.5s
+// rather than ~2s, for the same words in all.
+export const RERANK_BATCH = 5;
+
+const scoreBatch = async (query, batch) => {
+  const list = batch
     .map((r, i) => `${i + 1}. ${r.content.split(/\s+/).slice(0, RERANK_PREVIEW_WORDS).join(" ")}`)
     .join("\n\n");
-
   const response = await openai.chat.completions.create({
     model: GPT_MODEL,
     messages: [
@@ -69,13 +77,23 @@ export const rerankByRelevance = async (query, rows, limit = SEARCH_LIMIT) => {
     ],
     response_format: { type: "json_object" },
   });
+  const scores = parseRerankScores(completionJson(response, "searchHybrid/rerank"));
+  // If NOTHING parsed (the model returned an unexpected shape), don't zero these
+  // results — throw so the caller falls back to the RRF/cosine order.
+  if (scores.size === 0) throw new Error("rerank returned no usable scores");
+  return scores;
+};
 
-  const parsed = completionJson(response, "searchHybrid/rerank");
-  const scoreByIndex = parseRerankScores(parsed);
-
-  // If NOTHING parsed (the model returned an unexpected shape), don't zero every
-  // result — throw so the caller falls back to the RRF/cosine order.
-  if (scoreByIndex.size === 0) throw new Error("rerank returned no usable scores");
+export const rerankByRelevance = async (query, rows, limit = SEARCH_LIMIT) => {
+  if (rows.length === 0) return rows;
+  const batches = [];
+  for (let start = 0; start < rows.length; start += RERANK_BATCH) batches.push(rows.slice(start, start + RERANK_BATCH));
+  const batchScores = await Promise.all(batches.map((batch) => scoreBatch(query, batch)));
+  // Back to one { index → score } over the whole list, 1-based as before.
+  const scoreByIndex = new Map();
+  batchScores.forEach((scores, b) => {
+    for (const [index, score] of scores) scoreByIndex.set(b * RERANK_BATCH + index, score);
+  });
 
   // Overwrite `similarity` with the LLM relevance (0–1) — a far better colour
   // signal than raw cosine. A row the model didn't score falls back to its
@@ -189,7 +207,7 @@ export const withWideVectorScan = (run) =>
   });
 
 const searchSemantic = async (query, scope) => {
-  const queryVector = toVectorLiteral(await embedQuery(query));
+  const queryVector = await queryVectorFor(query);
   const result = await withWideVectorScan((client) => client.query(
     `SELECT
        ${SELECT_COLS},
@@ -269,29 +287,181 @@ const HYBRID_COLS = `${SELECT_COLS},
          'MaxWords=20, MinWords=5') AS headline,
        1 - (c.embedding <=> $2::vector) AS similarity`;
 
-const searchHybrid = async (query, scope) => {
-  const queryVector = toVectorLiteral(await embedQuery(query));
-  const result = await withWideVectorScan((client) => client.query(
+// ── Caches (QA 2026-11-29 §1) ───────────────────────────────────────────────
+//
+// A query's embedding is the same every time, and asking OpenAI for it took up
+// to 2.7s; a search typed again within ten minutes — the reader going back, a
+// second reader — answers from memory. In this process only, at most `max`
+// entries, the least recently used out first.
+const TEN_MINUTES = 10 * 60 * 1000;
+const lruCache = (max, ttlMs) => {
+  const entries = new Map();
+  return {
+    get(key) {
+      const hit = entries.get(key);
+      if (!hit) return undefined;
+      entries.delete(key);
+      if (Date.now() - hit.at > ttlMs) return undefined;
+      entries.set(key, hit);
+      return hit.value;
+    },
+    set(key, value) {
+      entries.delete(key);
+      entries.set(key, { value, at: Date.now() });
+      if (entries.size > max) entries.delete(entries.keys().next().value);
+    },
+    clear() { entries.clear(); },
+  };
+};
+const embeddingCache = lruCache(500, TEN_MINUTES);
+const resultCache = lruCache(200, TEN_MINUTES);
+export const clearSearchCaches = () => { embeddingCache.clear(); resultCache.clear(); };
+
+// "  אלול " and "אלול" are one search.
+/** @param {string} query */
+export const normalizeQuery = (query) => query.trim().replace(/\s+/g, " ");
+
+/** @param {string} query */
+const queryVectorFor = async (query) => {
+  const cached = embeddingCache.get(query);
+  if (cached) return cached;
+  const vector = toVectorLiteral(await embedQuery(query));
+  embeddingCache.set(query, vector);
+  return vector;
+};
+
+// ── A lesson's own details (QA 2026-11-29 §2) ───────────────────────────────
+//
+// The chunks are the transcript, and a lesson with none — not transcribed yet,
+// or a recording whose title says what it is about — could not be found at
+// all. This matches the title, the description, the lecturer and the tag names:
+// every word of the query as a whole word (the 'simple' FTS of migration 056),
+// or the whole query inside any of them (ILIKE, for a prefix or part of a
+// phrase — Hebrew has no stemmer). The visibility rule is the archive's own.
+// A row in the search's shape, with no chunk and no time: it opens the lesson
+// at its start. `similarity` is null — there is no score to show for it.
+const META_LIMIT = 10;
+/** @param {string} query */
+const likePattern = (query) => `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+export const searchMetadata = async (query, scope) => {
+  const result = await pool.query(
+    `SELECT m.id AS media_id, NULL::int AS chunk_index, NULL::float AS start_time, NULL::float AS end_time,
+            COALESCE(NULLIF(m.description, ''), m.title) AS content,
+            m.title AS media_title, m.creator_name, m.media_type,
+            COALESCE(NULLIF(LEFT(m.description, ${SEMANTIC_SNIPPET_CHARS}), ''), m.title) AS headline,
+            NULL::float AS similarity
+       FROM media_items m
+      WHERE ${VISIBLE("$3", "m", "$4")}
+        AND (
+          to_tsvector('simple', COALESCE(m.title, '') || ' ' || COALESCE(m.description, '') || ' ' || COALESCE(m.creator_name, ''))
+            @@ plainto_tsquery('simple', $1)
+          OR m.title ILIKE $2 OR m.description ILIKE $2 OR m.creator_name ILIKE $2
+          OR EXISTS (SELECT 1 FROM media_tags mt JOIN tags t ON t.id = mt.tag_id
+                      WHERE mt.media_id = m.id AND t.name ILIKE $2)
+        )
+      ORDER BY (m.title ILIKE $2) DESC, m.created_at DESC, m.id DESC
+      LIMIT ${META_LIMIT}`,
+    [query, likePattern(query), scope.courses, scope.drafts]
+  );
+  return result.rows;
+};
+
+// The two lists as one, by reciprocal rank (the same k as the chunk fusion):
+// a lesson matched by its details sits beside the passages, the first of each
+// side level with the other's first. A lesson already present through one of
+// its passages is not listed a second time — the passage says more.
+export const mergeWithMetadata = (chunkRows, metaRows, limit = SEARCH_LIMIT) => {
+  const present = new Set(chunkRows.map((r) => r.media_id));
+  const scored = [
+    ...chunkRows.map((row, i) => ({ row, score: 1 / (RRF_K + i + 1), order: i * 2 })),
+    ...metaRows
+      .filter((r) => !present.has(r.media_id))
+      .map((row, i) => ({ row, score: 1 / (RRF_K + i + 1), order: i * 2 + 1 })),
+  ];
+  scored.sort((a, b) => b.score - a.score || a.order - b.order);
+  return scored.slice(0, limit).map((s) => s.row);
+};
+
+const searchHybrid = async (query, scope, timing) => {
+  // Three things that need nothing from each other start together: the query's
+  // embedding, the details match, and the widened-scan transaction — whose
+  // BEGIN and SET LOCAL are two round trips to the database that used to wait
+  // for the embedding. Only the ranking statement itself waits for the vector.
+  // If the embedding fails, the transaction rolls back with it.
+  let t = performance.now();
+  const vectorPromise = queryVectorFor(query).then((v) => { timing.embed = performance.now() - t; return v; });
+  const metaPromise = searchMetadata(query, scope).then((rows) => { timing.meta = performance.now() - t; return rows; });
+  const resultPromise = withWideVectorScan(async (client) => client.query(
     hybridSearchSql(HYBRID_COLS, CANDIDATE_LIMIT),
-    [query, queryVector, scope.courses, scope.drafts]
+    [query, await vectorPromise, scope.courses, scope.drafts]
   ));
+  const [result, metaRows] = await Promise.all([resultPromise, metaPromise]);
+  timing.db = performance.now() - t;
 
   // Rerank the candidates with GPT-4o for true relevance ordering + scoring.
   // Best-effort: if the LLM call/parse fails, return the RRF order untouched so
   // search never breaks (those rows keep their cosine `similarity`).
+  t = performance.now();
+  let chunks;
   try {
-    const reranked = await rerankByRelevance(query, result.rows);
-    logger.debug(`[BE:svc] searchHybrid ✓ reranked ${result.rows.length} → ${reranked.length}`);
-    return reranked;
+    chunks = await rerankByRelevance(query, result.rows);
   } catch (err) {
     logger.warn(`[BE:svc] searchHybrid rerank failed (non-fatal) — ${err.message}`);
-    return result.rows.slice(0, SEARCH_LIMIT);
+    chunks = result.rows.slice(0, SEARCH_LIMIT);
   }
+  timing.rerank = performance.now() - t;
+  return mergeWithMetadata(chunks, metaRows);
 };
 
-export const searchTranscripts = async (query, mode = "hybrid", scope = { courses: [], drafts: [] }) => {
-  logger.debug(`[BE:svc] searchTranscripts mode=${mode} qLen=${query.length} visible=${JSON.stringify(scope.courses)}`);
-  if (mode === "keyword") return searchKeyword(query, scope);
-  if (mode === "semantic") return searchSemantic(query, scope);
-  return searchHybrid(query, scope);
+// A cached answer is served only after its lessons are asked again whether
+// this reader may see them — one short query — so a lesson unpublished or
+// moved out of a course within the ten minutes drops out at once.
+const stillVisible = async (rows, scope) => {
+  const ids = [...new Set(rows.map((r) => r.media_id))];
+  if (ids.length === 0) return rows;
+  const { rows: visible } = await pool.query(
+    `SELECT m.id FROM media_items m WHERE m.id = ANY($1::int[]) AND ${VISIBLE("$2", "m", "$3")}`,
+    [ids, scope.courses, scope.drafts]
+  );
+  const keep = new Set(visible.map((r) => r.id));
+  return rows.filter((r) => keep.has(r.media_id));
+};
+
+/** @param {number|undefined} ms */
+const fmt = (ms) => (ms === undefined ? "-" : `${ms.toFixed(0)}ms`);
+
+export const searchTranscripts = async (rawQuery, mode = "hybrid", scope = { courses: [], drafts: [] }) => {
+  const query = normalizeQuery(rawQuery);
+  const started = performance.now();
+  /** @type {{ embed?: number, meta?: number, db?: number, rerank?: number }} */
+  const timing = {};
+  const key = `${mode}|${JSON.stringify(scope.courses)}|${JSON.stringify(scope.drafts)}|${query}`;
+
+  let rows;
+  let cache = "miss";
+  const cached = resultCache.get(key);
+  if (cached) {
+    cache = "hit";
+    rows = await stillVisible(cached, scope);
+  } else if (mode === "keyword" || mode === "semantic") {
+    const t = performance.now();
+    const [main, metaRows] = await Promise.all([
+      mode === "keyword" ? searchKeyword(query, scope) : searchSemantic(query, scope),
+      searchMetadata(query, scope),
+    ]);
+    timing.db = performance.now() - t;
+    rows = mergeWithMetadata(main, metaRows);
+  } else {
+    rows = await searchHybrid(query, scope, timing);
+  }
+  if (!cached) resultCache.set(key, rows);
+
+  // One line, the stages apart — the query's length, never its words.
+  logger.debug(
+    `[BE:svc] search mode=${mode} qLen=${query.length} cache=${cache} rows=${rows.length} ` +
+    `embed=${fmt(timing.embed)} meta=${fmt(timing.meta)} db=${fmt(timing.db)} rerank=${fmt(timing.rerank)} ` +
+    `total=${fmt(performance.now() - started)}`
+  );
+  return rows;
 };

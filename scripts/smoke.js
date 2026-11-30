@@ -3,6 +3,7 @@ import "dotenv/config";
 import { pool } from "../db/pool.js";
 import { getActiveUserById, updateProfile, getMe } from "../services/servicesAuth.js";
 import { removeAvatar, avatarKeyOf } from "../services/servicesAvatars.js";
+import { searchMetadata, mergeWithMetadata } from "../services/transcripts/search.js";
 import { getAllMedia, getContinueWatching, getHistory, recordView, getMediaPage, countMedia, getCreators, getCreatorProfile, saveWatchProgress, getPublicMedia } from "../services/servicesMedia.js";
 import { getCourseLessons, reorderCourseLessons, trackSummary, getCourseReport } from "../services/servicesCourseTrack.js";
 import { MEDIA_SORTS } from "../lib/validate.js";
@@ -313,6 +314,21 @@ const checks = [
       if (rows.length === 0) return "no users — query shape checked only";
       const items = await getContinueWatching(rows[0].id, { courses: UNRESTRICTED, drafts: UNRESTRICTED });
       return `${items.length} row(s)`;
+    },
+  },
+  {
+    name: "searchMetadata — the library search by a lesson's details (migration 056)",
+    run: async () => {
+      // The statement against the real columns and casts: NULL::int / NULL::float
+      // in the search's shape, the tags join, the ILIKE pattern. No OpenAI call.
+      const { rows: [item] } = await pool.query("SELECT title FROM media_items WHERE title <> '' LIMIT 1");
+      if (!item) return "no lesson to look for";
+      const word = item.title.trim().split(/\s+/)[0];
+      const rows = await searchMetadata(word, { courses: UNRESTRICTED, drafts: UNRESTRICTED });
+      if (rows.length === 0) throw new Error("a lesson's own title did not find it");
+      const merged = mergeWithMetadata([], rows);
+      if (merged[0].start_time !== null) throw new Error("a details match carried a time");
+      return `${rows.length} lesson(s) for one word of a title`;
     },
   },
   {
