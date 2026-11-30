@@ -11,6 +11,7 @@
 // real server (see its header for why its position in server.js is load-
 // bearing); a test supplies its own placeholder environment and must not be
 // required to satisfy a production configuration to exercise a route.
+import { notFound, ERROR_CODES } from "./lib/AppError.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -141,6 +142,11 @@ export const createApp = () => {
       res.status(503).json({ ok: false });
     }
   });
+
+  // An /api path no router answered: JSON in the shape of every other error,
+  // not Express's HTML "Cannot GET". After every router, so it only ever sees
+  // what nothing else took.
+  app.use("/api", (req, res, next) => next(notFound("Route not found", ERROR_CODES.ROUTE_NOT_FOUND)));
 
   app.use(errorHandler);
 
