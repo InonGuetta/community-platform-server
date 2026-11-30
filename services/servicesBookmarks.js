@@ -224,17 +224,25 @@ export const createBookmark = async ({
   return result.rows[0];
 };
 
+// A bookmark at a moment of a recording keeps words (QA 2026-11-29 §4): the
+// UPDATE does not clear its note, and the refusal is told apart from a
+// bookmark that is not the caller's by a second look, on that path only.
 export const updateBookmark = async (id, userId, note) => {
   const result = await pool.query(
     `WITH changed AS (
-       UPDATE bookmarks SET note=$1 WHERE id=$2 AND user_id=$3
+       UPDATE bookmarks SET note=$1
+        WHERE id=$2 AND user_id=$3 AND ($1::text IS NOT NULL OR timestamp_seconds IS NULL)
        RETURNING *
      )
      ${WITH_MEDIA}`,
     [note, id, userId]
   );
-  if (result.rows.length === 0) throw notFound("Bookmark not found", ERROR_CODES.BOOKMARK_NOT_FOUND);
-  return result.rows[0];
+  if (result.rows.length > 0) return result.rows[0];
+  if (note === null) {
+    const { rows } = await pool.query("SELECT 1 FROM bookmarks WHERE id=$1 AND user_id=$2", [id, userId]);
+    if (rows.length > 0) throw badRequest("note is required for a bookmark in a recording");
+  }
+  throw notFound("Bookmark not found", ERROR_CODES.BOOKMARK_NOT_FOUND);
 };
 
 export const deleteBookmark = async (id, userId) => {
