@@ -277,6 +277,23 @@ test("an upload date range that ends before it starts is a 400, before the listi
       .set("Cookie", `token=${token}`);
     assert.equal(res.status, 400);
     assert.equal(res.body.message, "uploadedAfter must not be later than uploadedBefore");
+    // Its own code (QA 2026-11-29 §3), so the client can word it.
+    assert.equal(res.body.code, "INVALID_DATE_RANGE");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("an upload date that is not a date is a 400 that names the field", async () => {
+  const { token, stub } = authed(() => {
+    throw new Error("a malformed date reached the database");
+  });
+  try {
+    const res = await request(app)
+      .get("/api/media/get-all?uploadedAfter=2026-02-30")
+      .set("Cookie", `token=${token}`);
+    assert.equal(res.status, 400);
+    assert.equal(res.body.message, "uploadedAfter is not a real date");
   } finally {
     stub.restore();
   }
