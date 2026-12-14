@@ -1,0 +1,52 @@
+name: Keep Supabase awake
+
+# Supabase pauses a free-plan project after 7 days without activity. This runs
+# one small, real query against the database every 3 days, so the project never
+# reaches that limit while nothing else is using it (the API server only runs on
+# a developer's machine for now).
+#
+# It is a workaround, not something Supabase promises to honour: what counts as
+# "activity" is not documented. A query that reads a real table is what users
+# report as working, so that is what this sends; a bare connection might not be.
+# A paid plan is the only guaranteed way to stop the pausing.
+#
+# GitHub runs a scheduled workflow only from the DEFAULT branch (main) — on any
+# other branch this file does nothing.
+#
+# Needs one repository secret, SUPABASE_DATABASE_URL: the same connection
+# string as DATABASE_URL in .env. It must be the POOLER address
+# (…pooler.supabase.com), not db.<ref>.supabase.co — the direct address is
+# IPv6-only on the free plan, and GitHub's runners have no IPv6.
+on:
+  schedule:
+    # 06:00 UTC on days 1, 4, 7, … of every month: never more than 3 days apart.
+    - cron: "0 6 */3 * *"
+  # A "Run workflow" button in the Actions tab, to check the secret works.
+  workflow_dispatch:
+
+# Reads one count and nothing else.
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Query the database
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+          # Fail fast rather than hang the job if the host does not answer.
+          PGCONNECT_TIMEOUT: "20"
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::The SUPABASE_DATABASE_URL secret is not set (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          fi
+          # Only the number of rows is printed — no row contents, and never the
+          # connection string (GitHub masks the secret in the log as well).
+          users=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA -c "select count(*) from users")
+          echo "Database answered: $users users."
