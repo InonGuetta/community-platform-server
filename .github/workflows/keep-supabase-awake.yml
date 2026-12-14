@@ -38,6 +38,8 @@ jobs:
           DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
           # Fail fast rather than hang the job if the host does not answer.
           PGCONNECT_TIMEOUT: "20"
+          # The query string is dropped below, so SSL is asked for here.
+          PGSSLMODE: require
         run: |
           if [ -z "$DATABASE_URL" ]; then
             echo "::error::The SUPABASE_DATABASE_URL secret is not set (Settings → Secrets and variables → Actions)."
@@ -46,7 +48,11 @@ jobs:
           if ! command -v psql >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
           fi
+          # The app's URL ends in "?pgbouncer=true", which node-postgres ignores
+          # but psql refuses ("invalid URI query parameter"). Drop the whole
+          # query string; PGSSLMODE above supplies the one setting that matters.
+          url="${DATABASE_URL%%\?*}"
           # Only the number of rows is printed — no row contents, and never the
           # connection string (GitHub masks the secret in the log as well).
-          users=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -tA -c "select count(*) from users")
+          users=$(psql "$url" -v ON_ERROR_STOP=1 -tA -c "select count(*) from users")
           echo "Database answered: $users users."
