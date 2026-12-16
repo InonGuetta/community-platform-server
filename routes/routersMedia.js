@@ -79,6 +79,8 @@ router.get("/get-all", controllersMedia.getAllMedia);
 // routersCourses and "/pending" in routersUsers.
 router.get("/tags", controllersMediaTags.getTags);
 router.get("/creators", controllersMedia.getCreators);
+// The oldest lesson's day, where the archive's date filter starts. Before "/:id".
+router.get("/date-range", controllersMedia.getDateRange);
 // One lecturer's page (PRD ATTR-10). Two segments, so "/:id" cannot take it.
 router.get("/creators/:name", controllersMedia.getCreatorProfile);
 // Before "/:id" — validateIntParam would otherwise reject the literal

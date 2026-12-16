@@ -96,6 +96,8 @@ const MATRIX = {
   "get /api/media/get-all": ANY,
   "get /api/media/tags": ANY,
   "get /api/media/creators": ANY,
+  // Where the archive's date filter starts: over what the caller may see.
+  "get /api/media/date-range": ANY,
   "get /api/media/continue-watching": ANY,
   "get /api/media/history": ANY,
   "get /api/media/:id": ANY,

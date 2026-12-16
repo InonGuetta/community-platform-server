@@ -766,3 +766,22 @@ export const getCreators = async (scope) => {
   return rows;
 };
 
+// The first day the archive's date filter can usefully start on: the local
+// date (as the filter compares it — localDateSql) of the oldest lesson the
+// viewer may see, or null when they may see none. As text, "YYYY-MM-DD":
+// node-pg would turn a DATE into a JS Date at the server's midnight, and a
+// zone away that is the day before.
+/**
+ * @param {{ courses?: number[]|null, drafts?: number[]|null }} scope
+ * @returns {Promise<string|null>}
+ */
+export const getEarliestMediaDate = async (scope) => {
+  const { rows } = await pool.query(
+    `SELECT to_char(MIN(${localDateSql("m.created_at")}), 'YYYY-MM-DD') AS earliest
+     ${MEDIA_JOINS}
+     WHERE ${visibleMediaSql("$1", "m", "$2")}`,
+    [scope.courses, scope.drafts]
+  );
+  return rows[0]?.earliest ?? null;
+};
+

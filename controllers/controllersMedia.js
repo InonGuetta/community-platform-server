@@ -434,6 +434,15 @@ export const getCreators = async (req, res) => {
   res.status(200).json(await servicesMedia.getCreators(await viewerScopeFor(req.user)));
 };
 
+// Where the archive's date range can start (the owner, 2026-12-16): the day of
+// the oldest lesson the caller may see, so the calendar offers no years before
+// the archive began. Over what the caller may see, like the creator list: a
+// student must not learn that an older draft exists.
+export const getDateRange = async (req, res) => {
+  const earliest = await servicesMedia.getEarliestMediaDate(await viewerScopeFor(req.user));
+  res.status(200).json({ earliest });
+};
+
 // A lecturer's page (PRD ATTR-10, ARCH-5): the header above their lessons.
 // "כללי" is the archive's word for "nobody was named", not a person, so it has
 // no page. A name with nothing the caller may see is the same 404 as one never
