@@ -13,6 +13,7 @@ import { embedChunksForMedia } from "../../services/servicesEmbeddings.js";
 import { setDurationIfMissing } from "../../services/servicesMedia.js";
 import { probeDurationSeconds } from "../../lib/mediaDuration.js";
 import { makeOpenAI, meterOpenAI } from "../../lib/openaiClient.js";
+import { transcriptionTarget } from "../../lib/aiModels.js";
 import { s3Configured, isLocalKey, localPathOf, downloadToTemp } from "../../lib/storage.js";
 import { logger } from "../../lib/logger.js";
 import { installWorkerLifecycle, installQueueErrorLogging } from "./workerLifecycle.js";
@@ -40,7 +41,8 @@ ffmpeg.setFfmpegPath(ffmpegPath);
 // Fewer retries on the audio path: ECONNRESET there is often a transient
 // middlebox issue (AV/firewall/ISP DPI); the SDK still waits and retries.
 // Metered as "transcription" — Whisper, billed by the minute (lib/openaiClient.js).
-const openai = meterOpenAI(makeOpenAI(3), "transcription");
+const target = transcriptionTarget();
+const openai = meterOpenAI(makeOpenAI(3, undefined, target), "transcription");
 
 // Cleanup that must never itself become the reason a job fails.
 const safeUnlink = (p) => fs.promises.unlink(p).catch(() => {});
@@ -159,7 +161,7 @@ const extractAndSegment = (inputPath) =>
 const transcribeSegment = async (filePath, offsetSeconds) => {
   const transcription = await openai.audio.transcriptions.create({
     file: fs.createReadStream(filePath),
-    model: "whisper-1",
+    model: target.model,
     response_format: "verbose_json",
     language: "he",
   });
@@ -207,7 +209,7 @@ transcriptionQueue.process(async (job) => {
 
     if (files.length === 0) throw new Error("ffmpeg produced no audio segments");
 
-    logger.debug(`[WORKER:transcription] step 4/6 — transcribing ${files.length} segment(s) with Whisper (language=he)`);
+    logger.debug(`[WORKER:transcription] step 4/6 — transcribing ${files.length} segment(s) with ${target.provider}/${target.model} (language=he)`);
     const tWhisper = Date.now();
     const allSegments = [];
     for (let i = 0; i < files.length; i++) {

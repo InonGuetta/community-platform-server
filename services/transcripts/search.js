@@ -16,7 +16,8 @@ import { logger } from "../../lib/logger.js";
 import { completionJson } from "../../lib/openaiClient.js";
 import { embedQuery, toVectorLiteral } from "../servicesEmbeddings.js";
 // The interactive client: a search is something a person is waiting on.
-import { interactiveOpenai, GPT_MODEL } from "./gpt.js";
+import { completionParams } from "../../lib/aiModels.js";
+import { interactiveOpenai } from "./gpt.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 
 // Metered as "search" — the line this module's calls appear on in the
@@ -36,7 +37,7 @@ const CANDIDATE_LIMIT = 40;
 // Chunks are ~500 words (CHUNK_WORDS in ./chunks.js). The reranker must see the
 // WHOLE chunk, not a slice — judging relevance on the first 100 words missed
 // content that sat later in the chunk and depressed scores. 600 covers a full
-// chunk with margin; 40 candidates × ~600 words stays well within gpt-4o's
+// chunk with margin; 40 candidates × ~600 words stays well within the model's
 // context window.
 const RERANK_PREVIEW_WORDS = 600;
 // Below this rerank relevance a hit is treated as noise and hidden entirely.
@@ -44,7 +45,7 @@ const RELEVANCE_FLOOR = 0.1;
 
 // LLM reranking: the embedding/FTS fusion is good at *recall* (pulling the right
 // candidates) but its scores don't reflect true relevance well — cosine values
-// sit in a narrow band and RRF is rank-only. GPT-4o reads the query and each
+// sit in a narrow band and RRF is rank-only. The model reads the query and each
 // candidate together (a cross-encoder-style judgment) and scores 0–100 how well
 // the segment actually matches the query's meaning. We reorder by that score and
 // expose it as `similarity` (0–1) so the UI's colour tiers finally sit on a
@@ -70,12 +71,11 @@ const scoreBatch = async (query, batch) => {
     .map((r, i) => `${i + 1}. ${r.content.split(/\s+/).slice(0, RERANK_PREVIEW_WORDS).join(" ")}`)
     .join("\n\n");
   const response = await openai.chat.completions.create({
-    model: GPT_MODEL,
+    ...completionParams("search", { response_format: { type: "json_object" } }),
     messages: [
       { role: "system", content: RERANK_PROMPT },
       { role: "user", content: `שאילתה: ${query}\n\nקטעים:\n${list}` },
     ],
-    response_format: { type: "json_object" },
   });
   const scores = parseRerankScores(completionJson(response, "searchHybrid/rerank"));
   // If NOTHING parsed (the model returned an unexpected shape), don't zero these
@@ -112,7 +112,7 @@ export const rerankByRelevance = async (query, rows, limit = SEARCH_LIMIT) => {
   return scored.filter((r) => r.similarity >= RELEVANCE_FLOOR).slice(0, limit);
 };
 
-// Pull { index → score } out of whatever shape GPT-4o returned. Tolerates the
+// Pull { index → score } out of whatever shape the model returned. Tolerates the
 // array forms ({scores|results|data: [{index,score}]} or a bare array) and the
 // object-map form ({ "1": 80, ... }). Field-name variants are accepted too.
 const parseRerankScores = (parsed) => {
@@ -402,7 +402,7 @@ const searchHybrid = async (query, scope, timing) => {
   ));
   timing.db = performance.now() - t;
 
-  // Rerank the candidates with GPT-4o for true relevance ordering + scoring.
+  // Rerank the candidates with the LLM for true relevance ordering + scoring.
   // Best-effort: if the LLM call/parse fails, return the RRF order untouched so
   // search never breaks (those rows keep their cosine `similarity`).
   t = performance.now();

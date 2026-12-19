@@ -6,7 +6,7 @@ import { env } from "../lib/env.js";
 //
 // This job re-reads the transcript and re-runs the analysis from the start, so
 // it is naturally idempotent, and it costs a fraction of a transcription — a
-// handful of GPT-4o calls against a text that is already saved, versus a full
+// handful of LLM calls against a text that is already saved, versus a full
 // pass of Whisper over the audio. A failure is also more damaging to leave
 // alone: the transcript lands with status='error' and no summary at all, even
 // though the expensive work already succeeded.

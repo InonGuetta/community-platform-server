@@ -7,7 +7,8 @@ import { pool } from "../../db/pool.js";
 import { logger } from "../../lib/logger.js";
 import { completionText } from "../../lib/openaiClient.js";
 import { notFound, badRequest, ERROR_CODES } from "../../lib/AppError.js";
-import { openai as baseOpenai, GPT_MODEL } from "./gpt.js";
+import { completionParams } from "../../lib/aiModels.js";
+import { openai as baseOpenai } from "./gpt.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 
 // Metered as "hebrew_fix" — the line this module's calls appear on in the
@@ -26,15 +27,78 @@ const FIX_HEBREW_PROMPT = `שים לב כי התמלול כאן הוא של עב
 // carries enough local context to disambiguate the Yiddish-isms.
 const FIX_BATCH_WORDS = 2500;
 
-const correctTextBatch = async (text) => {
+const askForCorrection = async (text) => {
   const response = await openai.chat.completions.create({
-    model: GPT_MODEL,
+    ...completionParams("hebrew_fix"),
     messages: [
       { role: "system", content: FIX_HEBREW_PROMPT },
       { role: "user", content: text },
     ],
   });
-  return completionText(response, "fixHebrewTranscript");
+  // "length" is an answer cut off at the token ceiling: usable text, missing its end.
+  const cutShort = response?.choices?.[0]?.finish_reason === "length";
+  return { corrected: completionText(response, "fixHebrewTranscript"), cutShort };
+};
+
+// ── A correction is as long as what it corrects ─────────────────────────────
+//
+// The model sometimes answers with a SUMMARY of the passage instead of the
+// passage corrected, however plainly the prompt forbids it. It happened on two
+// real lessons — 2,011 words came back as 224, 3,810 as 1,611 — and the result
+// was saved over the transcript's edited text and marked 'done'. Spelling fixes
+// barely move the word count (the good ones measured 0.92–1.00 of the source;
+// splitting "בסייסף" into "בית יוסף" adds a few), so the count is the test.
+const MIN_LENGTH_RATIO = 0.85;
+const MAX_LENGTH_RATIO = 1.2;
+// Below this a batch is not split again: a refusal at this size is the model's
+// answer, not the size's fault.
+const MIN_SPLIT_WORDS = 300;
+
+const wordsOf = (text) => text.trim().split(/\s+/).filter(Boolean);
+
+/**
+ * @param {string} source
+ * @param {string} corrected
+ */
+export const keepsTheText = (source, corrected) => {
+  const ratio = wordsOf(corrected).length / Math.max(1, wordsOf(source).length);
+  return ratio >= MIN_LENGTH_RATIO && ratio <= MAX_LENGTH_RATIO;
+};
+
+// One batch, corrected — or its halves, when the whole came back shortened: a
+// shorter passage is one the model is less tempted to sum up. Throws when even a
+// small one does not survive, so the caller saves nothing.
+const correctTextBatch = async (text) => {
+  const { corrected, cutShort } = await askForCorrection(text);
+  if (!cutShort && keepsTheText(text, corrected)) return corrected;
+
+  const words = wordsOf(text);
+  // Counts only, never the text — see completionText.
+  logger.warn(
+    `[BE:svc] fixHebrewTranscript — ${words.length} words came back as ${wordsOf(corrected).length}` +
+    `${cutShort ? " (cut off)" : ""}; not used`
+  );
+  if (words.length < MIN_SPLIT_WORDS * 2) {
+    throw new Error("fixHebrewTranscript: the model rewrote the text instead of correcting it");
+  }
+  const half = Math.ceil(words.length / 2);
+  const first = await correctTextBatch(words.slice(0, half).join(" "));
+  const second = await correctTextBatch(words.slice(half).join(" "));
+  return `${first} ${second}`;
+};
+
+/**
+ * The whole text corrected, batch by batch. Reads and writes nothing.
+ * @param {string} sourceText
+ */
+export const correctHebrewText = async (sourceText) => {
+  const words = wordsOf(sourceText);
+  const corrected = [];
+  for (let i = 0; i < words.length; i += FIX_BATCH_WORDS) {
+    logger.debug(`[BE:svc] fixHebrewTranscript — words ${i}–${Math.min(i + FIX_BATCH_WORDS, words.length)} of ${words.length}`);
+    corrected.push(await correctTextBatch(words.slice(i, i + FIX_BATCH_WORDS).join(" ")));
+  }
+  return corrected.join("\n\n");
 };
 
 // Run by the LLM worker (PRD PIPE-5), never inside a request: a long lecture is
@@ -53,19 +117,8 @@ export const fixHebrewTranscript = async (mediaId) => {
   const sourceText = existing.rows[0].edited_text || chunks.rows.map((r) => r.content).join("\n\n");
   if (!sourceText.trim()) throw badRequest("No transcript text to correct", ERROR_CODES.NO_TRANSCRIPT_TEXT);
 
-  const words = sourceText.split(/\s+/);
-  const batches = [];
-  for (let i = 0; i < words.length; i += FIX_BATCH_WORDS) {
-    batches.push(words.slice(i, i + FIX_BATCH_WORDS).join(" "));
-  }
-  logger.debug(`[BE:svc] fixHebrewTranscript mediaId=${mediaId} — ${words.length} words in ${batches.length} batch(es)`);
-
-  const corrected = [];
-  for (let i = 0; i < batches.length; i++) {
-    logger.debug(`[BE:svc] fixHebrewTranscript batch ${i + 1}/${batches.length} → GPT-4o`);
-    corrected.push(await correctTextBatch(batches[i]));
-  }
-  const correctedText = corrected.join("\n\n");
+  // Throws before the UPDATE if any part came back as something else.
+  const correctedText = await correctHebrewText(sourceText);
 
   const result = await pool.query(
     "UPDATE transcripts SET edited_text=$1, updated_at=NOW() WHERE media_id=$2 RETURNING *",

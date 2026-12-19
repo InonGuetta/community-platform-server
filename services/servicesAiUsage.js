@@ -14,8 +14,9 @@ import { AppError, ERROR_CODES } from "../lib/AppError.js";
 
 // ── Prices ──────────────────────────────────────────────────────────────────
 //
-// US dollars, OpenAI's list prices for the models this server uses: per million
-// tokens for the text models, per minute of audio for Whisper. The cost of a
+// US dollars, the providers' list prices for the models this server uses (OpenAI,
+// and Groq for whisper-large-v3): per million tokens for the text models, per
+// minute of audio for Whisper. Read from their pricing pages on 2026-12-19. The cost of a
 // call is computed from these when it is RECORDED and stored with it, so a
 // price changed here later does not rewrite what an earlier month cost.
 //
@@ -23,10 +24,16 @@ import { AppError, ERROR_CODES } from "../lib/AppError.js";
 // the invoice. A model missing from this table is recorded with its usage and a
 // cost of 0, and logged once — the screen still shows the calls.
 export const PRICES = Object.freeze({
+  "gpt-6-luna": { input: 0.1, output: 0.5 },
+  "gpt-6.1-terra": { input: 1, output: 5 },
+  // Switched off on 2027-01-14; kept because the benchmark compares against them.
   "gpt-4o": { input: 2.5, output: 10 },
   "gpt-4o-mini": { input: 0.15, output: 0.6 },
   "text-embedding-3-small": { input: 0.02, output: 0 },
   "whisper-1": { perMinute: 0.006 },
+  // Groq bills by the hour: $0.111 and $0.04.
+  "whisper-large-v3": { perMinute: 0.111 / 60 },
+  "whisper-large-v3-turbo": { perMinute: 0.04 / 60 },
 });
 
 const warnedModels = new Set();

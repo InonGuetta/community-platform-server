@@ -1,14 +1,13 @@
 // @ts-check
 import { makeOpenAI } from "../../lib/openaiClient.js";
 
-// The GPT client and model every stage in this folder shares.
+// The GPT clients every stage in this folder shares. Which model each stage asks
+// for is lib/aiModels.js.
 //
 // One place rather than four: analysis, the Hebrew correction, the headings and
-// the search reranker all make the same two decisions, and before the split they
-// happened to share one `const openai` because they happened to sit in one file.
-// Copying that line into each module would have turned an incidental agreement
-// into four independent ones, free to drift the first time somebody tuned a
-// retry budget in the file they were looking at.
+// the search reranker all need the same retry budget, and a copy in each module
+// would be free to drift the first time somebody tuned the one they were
+// looking at.
 //
 // 5 retries: these calls share the org's per-minute token budget. A call that
 // trips the 30k TPM limit returns 429 + Retry-After; the SDK waits and retries,
@@ -23,8 +22,6 @@ export const openai = makeOpenAI(5);
 // Each caller here already has a fallback (the search keeps its fused order;
 // the chat answers "try again"), so failing fast is the better outcome.
 //
-// 45 seconds still covers a full GPT-4o answer over ~25k tokens of lesson
+// 45 seconds still covers a full answer over ~25k tokens of lesson
 // text; one retry still absorbs a single transient 5xx or rate-limit blip.
 export const interactiveOpenai = makeOpenAI(1, 45 * 1000);
-
-export const GPT_MODEL = "gpt-4o";

@@ -14,13 +14,14 @@
 // a language the model left out falls back, on the client, to the fixed
 // questions in that language.
 //
-// gpt-4o, under a cent a lesson; metered as "suggested_questions" (PRD ADM-1).
+// Under a cent a lesson; metered as "suggested_questions" (PRD ADM-1).
 // Never fatal to processing: a lesson with no questions shows the fixed ones.
 import { pool } from "../../db/pool.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 import { logger } from "../../lib/logger.js";
 import { LANGUAGE_CODES } from "../../lib/languages.js";
-import { openai as baseOpenai, GPT_MODEL } from "./gpt.js";
+import { completionParams } from "../../lib/aiModels.js";
+import { openai as baseOpenai } from "./gpt.js";
 
 export const QUESTION_COUNT = 3;
 // A chip on a phone: a short line, not a paragraph. Room for French and
@@ -119,11 +120,12 @@ export const generateSuggestedQuestions = async (mediaId) => {
   if (!lesson?.ai_summary) return null;
 
   const completion = await client.chat.completions.create({
-    model: GPT_MODEL,
-    temperature: 0.4,
-    // Five languages of three short questions each.
-    max_tokens: 1200,
-    response_format: { type: "json_object" },
+    ...completionParams("suggested_questions", {
+      temperature: 0.4,
+      // Five languages of three short questions each.
+      maxTokens: 1200,
+      response_format: { type: "json_object" },
+    }),
     messages: buildQuestionsPrompt({
       title: lesson.title,
       summary: lesson.ai_summary,

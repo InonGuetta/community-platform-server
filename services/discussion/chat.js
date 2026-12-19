@@ -4,7 +4,7 @@
 // One call does the whole round:
 //
 //   visibility → lesson has text? → conversation → recent history
-//     → passages (./context.js) → GPT-4o, grounded → citations validated
+//     → passages (./context.js) → the LLM, grounded → citations validated
 //     → question + answer stored → both returned
 //
 // Two ways to run it, sharing everything but the last step: askInLesson
@@ -39,7 +39,8 @@ import { completionText } from "../../lib/openaiClient.js";
 import { logger } from "../../lib/logger.js";
 import { pool } from "../../db/pool.js";
 // The interactive client — a question is something a person is waiting on.
-import { interactiveOpenai, GPT_MODEL } from "../transcripts/gpt.js";
+import { completionParams } from "../../lib/aiModels.js";
+import { interactiveOpenai } from "../transcripts/gpt.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 
 // Metered as "chat" — the line this module's calls appear on in the
@@ -56,8 +57,8 @@ import { lessonChunks, buildContext, formatPassages, citationSnapshot } from "./
 export const HISTORY_MESSAGES = 6;
 
 // Questions a student may have answered per day, across all lessons (PRD
-// ASK-5). A question on a large book costs ~$0.15–0.20 — the rerank reads 15
-// passages and GPT-4o answers over 8 — and the per-minute rate limit alone put
+// ASK-5). A question on a large book cost ~$0.15–0.20 when this was set, on gpt-4o — the rerank reads 15
+// passages and the model answers over 8 — and the per-minute rate limit alone put
 // no ceiling on a day. Fifty is far past a day of study, and is the line
 // between a reader and a script. Lecturers and admins are not counted: they
 // are the ones preparing the material, and the ones paying for it.
@@ -76,10 +77,6 @@ export const questionQuota = async (user) => {
   const used = await countQuestionsToday(user.id);
   return { limit: DAILY_QUESTION_LIMIT, remaining: Math.max(0, DAILY_QUESTION_LIMIT - used) };
 };
-
-// The rewrite only turns a follow-up into a standalone sentence; a small model
-// does that as well as a large one, at a fraction of the cost and latency.
-const REWRITE_MODEL = "gpt-4o-mini";
 
 // What the user sees when retrieval found nothing in the lesson at all — said
 // without paying a model to say it.
@@ -253,18 +250,18 @@ export const validateAnswer = (text, passageCount) => {
  * @property {(mediaId: any, q: string, scope: any) => Promise<any[]>} search
  */
 
-const ANSWER_PARAMS = { model: GPT_MODEL, temperature: 0.2, max_tokens: 1200 };
+const answerParams = () => completionParams("chat", { temperature: 0.2, maxTokens: 1200 });
 
 /** @type {ChatDeps} */
 export const DEFAULT_DEPS = {
   answer: async (messages) =>
     completionText(
-      await openai.chat.completions.create({ ...ANSWER_PARAMS, messages }),
+      await openai.chat.completions.create({ ...answerParams(), messages }),
       "discussion/answer"
     ),
   answerStream: async function* (messages, signal) {
     const stream = await openai.chat.completions.create(
-      { ...ANSWER_PARAMS, messages, stream: true },
+      { ...answerParams(), messages, stream: true },
       { signal }
     );
     for await (const chunk of stream) {
@@ -275,7 +272,7 @@ export const DEFAULT_DEPS = {
   rewrite: async (history, question) =>
     completionText(
       await openai.chat.completions.create({
-        model: REWRITE_MODEL,
+        ...completionParams("chat_rewrite", { temperature: 0, maxTokens: 200 }),
         messages: [
           { role: "system", content: REWRITE_PROMPT },
           {
@@ -283,8 +280,6 @@ export const DEFAULT_DEPS = {
             content: `היסטוריה:\n${historyMessages(history).map((m) => `${m.role}: ${m.content}`).join("\n")}\n\nשאלת המשך: ${question}`,
           },
         ],
-        temperature: 0,
-        max_tokens: 200,
       }),
       "discussion/rewrite"
     ),
