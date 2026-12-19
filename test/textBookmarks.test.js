@@ -269,9 +269,51 @@ test("a bookmark on a recording still works exactly as before", async () => {
 
 test("timestamp zero still means the start of a recording", async () => {
   const calls = capture({ media: VISIBLE_RECORDING });
-  const res = await post({ mediaId: 7, timestampSeconds: 0 });
+  const res = await post({ mediaId: 7, timestampSeconds: 0, note: "הפתיחה" });
   assert.equal(res.status, 201);
   assert.equal(param(calls, "timestampSeconds"), 0);
+});
+
+// ── Words at a moment of a recording (QA 2026-11-29 §4, the owner's choice) ──
+
+test("a bookmark in a recording with no words, or only spaces, is refused before anything is written", async () => {
+  for (const note of [undefined, "", "   "]) {
+    const calls = capture({ media: VISIBLE_RECORDING });
+    const res = await post({ mediaId: 7, timestampSeconds: 19, ...(note !== undefined && { note }) });
+    assert.equal(res.status, 400, `note ${JSON.stringify(note)}`);
+    assert.equal(res.body.message, "note is required for a bookmark in a recording");
+    assert.equal(insertOf(calls), undefined);
+  }
+});
+
+test("a bookmark in a recording stores its words trimmed", async () => {
+  const calls = capture({ media: VISIBLE_RECORDING });
+  const res = await post({ mediaId: 7, timestampSeconds: 19, note: "  כאן מתחיל  " });
+  assert.equal(res.status, 201);
+  assert.equal(param(calls, "note"), "כאן מתחיל");
+});
+
+test("a mark in a book keeps its words optional", async () => {
+  capture();
+  const res = await post({ mediaId: 7, chunkId: 11, charPosition: 4, charEnd: 9 });
+  assert.notEqual(res.status, 400, JSON.stringify(res.body));
+});
+
+test("the words of a bookmark in a recording cannot be emptied afterwards", async () => {
+  const calls = [];
+  stubPoolQuery(pool, (text, params) => {
+    calls.push({ text, params });
+    if (/FROM users/i.test(text)) return { rows: [USER] };
+    // The UPDATE's own condition keeps a recording's note: no row comes back.
+    if (/UPDATE bookmarks/i.test(text)) return { rows: [] };
+    if (/SELECT 1 FROM bookmarks/i.test(text)) return { rows: [{ "?column?": 1 }] };
+    return { rows: [] };
+  });
+  const res = await request(app).put("/api/bookmarks/1").set("Cookie", `token=${token}`).send({ note: "  " });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.message, "note is required for a bookmark in a recording");
+  const update = calls.find((c) => /UPDATE bookmarks/i.test(c.text));
+  assert.match(update.text, /\$1::text IS NOT NULL OR timestamp_seconds IS NULL/);
 });
 
 // A recording has no chunk offsets to check against, so nothing is resolved for

@@ -10,7 +10,7 @@
 // made.
 //
 //   discussion/retrieval.js      search inside ONE lesson (keyword + exact
-//                                vector, RRF, GPT-4o rerank) — the smart-search
+//                                vector, RRF, LLM rerank) — the smart-search
 //                                mode, and the retrieval the chat builds on
 //   discussion/conversations.js  the conversation store (migration 032)
 //   discussion/context.js        which of the lesson's text a question is sent

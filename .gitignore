@@ -26,5 +26,8 @@ Thumbs.db
 # Uploads / media
 uploads/
 
+# What scripts/aiBenchmark.js saves: lesson text
+ai-benchmark/
+
 # Coverage
 coverage/

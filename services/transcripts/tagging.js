@@ -11,11 +11,9 @@
 // the lesson is about in a few hundred words, and the transcript would cost a
 // hundred times as much to say the same thing to the same question.
 //
-// gpt-4o. gpt-4o-mini was tried first, on a real lesson, and was not good
-// enough: it filed a lesson on settling the Land of Israel under "מעגל השנה"
-// and one on Temple customs under "הלכות שבת". The tree is ~300 paths, so this
-// is a cent or two a lesson — small beside the summary, which already reads the
-// whole transcript with the same model.
+// Not a job for just any small model: gpt-4o-mini filed a lesson on settling the
+// Land of Israel under "מעגל השנה" and one on Temple customs under "הלכות שבת".
+// Judge a new one with scripts/aiBenchmark.js (the model is lib/aiModels.js).
 //
 // Lib/tagSuggestions.js still offers its guess from the title right after an
 // upload, before any of this exists. The two are different signals and are not
@@ -25,10 +23,10 @@ import { withTransaction } from "../../db/transaction.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 import { logger } from "../../lib/logger.js";
 import { badRequest, ERROR_CODES } from "../../lib/AppError.js";
+import { completionParams } from "../../lib/aiModels.js";
 import { openai as baseOpenai, interactiveOpenai as baseInteractiveOpenai } from "./gpt.js";
 import { getTagTree, setMediaTags } from "../servicesTags.js";
 
-export const TAGGING_MODEL = "gpt-4o";
 export const MIN_SUGGESTIONS = 3;
 export const MAX_SUGGESTIONS = 5;
 
@@ -181,10 +179,7 @@ export const suggestTagsForMedia = async (mediaId, { interactive = false } = {})
 
   const client = interactive ? interactiveOpenai : workerOpenai;
   const completion = await client.chat.completions.create({
-    model: TAGGING_MODEL,
-    temperature: 0.2,
-    max_tokens: 500,
-    response_format: { type: "json_object" },
+    ...completionParams("tagging", { temperature: 0.2, maxTokens: 500, response_format: { type: "json_object" } }),
     messages: buildTaggingPrompt(
       {
         title: lesson.title,

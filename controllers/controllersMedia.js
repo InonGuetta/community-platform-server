@@ -13,7 +13,7 @@ import { viewerScopeFor, assertUserCanSeeMediaId } from "../services/servicesVis
 import {
   requireSeconds, optionalBoolean, optionalId, tagIdFilter, mediaTypeFilter, mediaSortFilter,
   durationRangeFilter, uploadDateRangeFilter, optionalQueryString,
-  mediaCursorFilter, mediaPageSizeFilter, encodeMediaCursor,
+  mediaCursorFilter, mediaPageSizeFilter, encodeMediaCursor, requireMediaTitle, trimmedText,
 } from "../lib/validate.js";
 import { setMediaTags, cleanTagSelection } from "../services/servicesTags.js";
 import { badRequest, notFound } from "../lib/AppError.js";
@@ -180,7 +180,7 @@ export const createMedia = async (req, res) => {
   // are cleaned up by multer itself; verified against 2.2.)
   let uploadedS3Key = null;
   try {
-    if (!title) throw badRequest("Title is required");
+    const cleanTitle = requireMediaTitle(title);
     if (!MEDIA_TYPES.includes(mediaType)) throw badRequest(`Invalid media type: "${mediaType}"`);
 
     // The filter already established the extension is one we accept; this
@@ -228,8 +228,8 @@ export const createMedia = async (req, res) => {
 
     const item = await servicesMedia.createMedia({
       uploaderId: req.user.id,
-      title,
-      description,
+      title: cleanTitle,
+      description: trimmedText(description),
       mediaType,
       s3Key,
       durationSeconds,
@@ -311,7 +311,7 @@ export const updateMedia = async (req, res) => {
 
   let item = await servicesMedia.updateMedia(req.params.id, {
     title: cleanEditedTitle(title),
-    description,
+    description: trimmedText(description),
     creatorName,
     isPublished: optionalBoolean(isPublished, "isPublished"),
     // Opening the lesson to anyone with the link (PRD COM-3b) — the manager's
@@ -393,6 +393,21 @@ export const getContinueWatching = async (req, res) => {
   res.status(200).json(items.map(publicMedia));
 };
 
+// Everything the reader was in, every kind of lesson, newest first — the
+// archive's hero and the "היסטוריה" shelf (migration 055).
+export const getHistory = async (req, res) => {
+  const items = await servicesMedia.getHistory(req.user.id, await viewerScopeFor(req.user));
+  res.status(200).json(items.map(publicMedia));
+};
+
+// The lesson page was opened. The same guard as progress: a lesson the caller
+// may not see is a 404, and nothing is recorded for it.
+export const recordView = async (req, res) => {
+  await assertUserCanSeeMediaId(req.user, req.params.id);
+  await servicesMedia.recordView(req.user.id, req.params.id);
+  res.status(204).end();
+};
+
 // Both progress handlers load the item and answer 404 for one the caller may
 // not see, as the stream and download handlers do. They did not: saveProgress on
 // an id that did not exist failed the FK as a 500 while one that existed — draft
@@ -417,6 +432,15 @@ export const saveProgress = async (req, res) => {
 // whatever was chosen.
 export const getCreators = async (req, res) => {
   res.status(200).json(await servicesMedia.getCreators(await viewerScopeFor(req.user)));
+};
+
+// Where the archive's date range can start (the owner, 2026-12-16): the day of
+// the oldest lesson the caller may see, so the calendar offers no years before
+// the archive began. Over what the caller may see, like the creator list: a
+// student must not learn that an older draft exists.
+export const getDateRange = async (req, res) => {
+  const earliest = await servicesMedia.getEarliestMediaDate(await viewerScopeFor(req.user));
+  res.status(200).json({ earliest });
 };
 
 // A lecturer's page (PRD ATTR-10, ARCH-5): the header above their lessons.

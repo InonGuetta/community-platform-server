@@ -61,6 +61,17 @@ export const pool = new Pool({
   keepAlive: true,
   connectionTimeoutMillis: 10000,
   idleTimeoutMillis: 30000,
+  // One connection is never closed for being idle (QA 2026-11-29 §9). Opening
+  // one to the Supabase pooler measured ~2.5s, and with every idle connection
+  // gone after idleTimeoutMillis, the first request after half a minute's quiet
+  // paid it — /auth/me at 5.7s. server.js's warmup opens it at boot; this keeps
+  // it. Supabase may still drop it; the pool's error handler below lets it go
+  // and the next request opens another.
+  min: 1,
+  // ...without holding a process open: an idle connection does not keep Node
+  // alive, so a script, a test file or a worker shutting down still exits. The
+  // API server stays up on its HTTP listener, and the connection stays warm.
+  allowExitOnIdle: true,
   query_timeout: 15000,
 });
 

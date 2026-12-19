@@ -3,8 +3,6 @@ import "dotenv/config";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import ffmpegPath from "ffmpeg-static";
-import ffmpeg from "fluent-ffmpeg";
 import { transcriptionQueue } from "../transcriptionQueue.js";
 import {
   saveChunks, queueLlmForMedia, markProcessing, markAnalyzing, markFailed,
@@ -13,17 +11,15 @@ import { embedChunksForMedia } from "../../services/servicesEmbeddings.js";
 import { setDurationIfMissing } from "../../services/servicesMedia.js";
 import { probeDurationSeconds } from "../../lib/mediaDuration.js";
 import { makeOpenAI, meterOpenAI } from "../../lib/openaiClient.js";
+import { transcriptionTargets } from "../../lib/aiModels.js";
 import { s3Configured, isLocalKey, localPathOf, downloadToTemp } from "../../lib/storage.js";
 import { logger } from "../../lib/logger.js";
 import { installWorkerLifecycle, installQueueErrorLogging } from "./workerLifecycle.js";
 import { isFinalAttempt } from "./jobAttempts.js";
 import { captureError } from "../../lib/monitoring.js";
-import { parseSegmentStarts, assumedSegmentStarts } from "./segmentOffsets.js";
+import { splitAudio } from "./audioClips.js";
+import { createTranscriber } from "./transcribeClips.js";
 import { notifyProcessingOutcome } from "../../services/servicesNotifications.js";
-
-// Each audio segment is 10 minutes. At 16kHz mono 64kbps that's ~4.8MB —
-// comfortably under Whisper's 25MB limit, with margin for VBR jitter.
-const SEGMENT_SECONDS = 600;
 
 // Everything this worker writes to disk goes under one directory of its own,
 // rather than loose in the system temp directory.
@@ -35,12 +31,14 @@ const SEGMENT_SECONDS = 600;
 // directory makes the sweep's boundary a fact rather than a naming convention.
 const WORK_DIR = path.join(os.tmpdir(), "community-platform-transcription");
 
-ffmpeg.setFfmpegPath(ffmpegPath);
-
-// Fewer retries on the audio path: ECONNRESET there is often a transient
-// middlebox issue (AV/firewall/ISP DPI); the SDK still waits and retries.
-// Metered as "transcription" — Whisper, billed by the minute (lib/openaiClient.js).
-const openai = meterOpenAI(makeOpenAI(3), "transcription");
+// Who transcribes, in order of preference (lib/aiModels.js). No SDK retries: it
+// cannot resend a file, so transcribeClips.js retries instead. Metered as
+// "transcription", billed by the minute of audio.
+const targets = transcriptionTargets().map((target) => ({
+  ...target,
+  client: meterOpenAI(makeOpenAI(0, undefined, target), "transcription"),
+}));
+const { clipSeconds } = targets[0];
 
 // Cleanup that must never itself become the reason a job fails.
 const safeUnlink = (p) => fs.promises.unlink(p).catch(() => {});
@@ -63,112 +61,6 @@ const resolveSourcePath = async (s3Key) => {
   } catch (err) {
     throw new Error(`could not download ${s3Key} from S3: ${err.message}`, { cause: err });
   }
-};
-
-// Where each produced segment actually STARTS on the original recording.
-//
-// The offsets used to be computed as `index * SEGMENT_SECONDS`, and that number
-// is not true. The segment muxer cuts on a frame boundary, never mid-frame, so
-// every piece runs slightly past the requested length — and the excess is one
-// directional error that accumulates down the file. A three-hour lecture ends up
-// with its later timestamps sitting under a second early, which is small but is
-// also pure invention: nothing measured it. Halve SEGMENT_SECONDS and the segment
-// count doubles, and so does the error.
-//
-// So ffmpeg is asked to report the boundaries instead of being second-guessed.
-// `-segment_list` with `-segment_list_type csv` makes the same pass that does the
-// cutting write one line per piece — filename,start,end, in seconds — which is
-// the authoritative answer, costs nothing, and needs no ffprobe binary (the
-// bundled ffmpeg-static ships ffmpeg alone).
-//
-// Falling back to the old arithmetic rather than failing is deliberate: an
-// ffmpeg build that writes the list differently must not kill a job that has
-// already paid for its transcoding. The result is then no worse than before.
-// The parsing itself lives in segmentOffsets.js, where it can be tested without
-// starting this worker.
-const readSegmentStarts = async (listPath, files) => {
-  try {
-    const starts = parseSegmentStarts(await fs.promises.readFile(listPath, "utf8"), files.length);
-    if (starts) return starts;
-    logger.warn(
-      `[WORKER:transcription] segment list did not describe all ${files.length} segment(s) — ` +
-      `falling back to assumed offsets`
-    );
-  } catch (err) {
-    logger.warn(`[WORKER:transcription] could not read the segment list (${err.message}) — falling back to assumed offsets`);
-  }
-  return assumedSegmentStarts(files.length, SEGMENT_SECONDS);
-};
-
-// One ffmpeg pass does everything: strip video, downmix to 16kHz mono 64kbps
-// MP3, AND split into SEGMENT_SECONDS-long pieces. A short file produces a
-// single chunk000.mp3 and goes through the exact same loop — no special case.
-// Returns the temp dir, the ordered chunk paths, and where each one begins.
-const extractAndSegment = (inputPath) =>
-  new Promise((resolve, reject) => {
-    fs.promises
-      .mkdir(WORK_DIR, { recursive: true })
-      .then(() => fs.promises.mkdtemp(path.join(WORK_DIR, "transcribe-")))
-      .then((dir) => {
-        const pattern = path.join(dir, "chunk%03d.mp3");
-        const listPath = path.join(dir, "segments.csv");
-        ffmpeg(inputPath)
-          .noVideo()
-          .audioChannels(1)
-          .audioFrequency(16000)
-          .audioBitrate("64k")
-          .outputOptions([
-            "-f", "segment",
-            "-segment_time", String(SEGMENT_SECONDS),
-            "-segment_list", listPath,
-            "-segment_list_type", "csv",
-          ])
-          .output(pattern)
-          // The listener is async, and nothing observes its promise — so it
-          // must settle the outer one itself on EVERY path. Without the catch a
-          // failing readdir left extractAndSegment pending forever (the job
-          // hung at 'processing'; Bull's stalled check does not catch a job a
-          // live process still holds) and surfaced only as an
-          // unhandledRejection.
-          .on("end", async () => {
-            try {
-              const files = (await fs.promises.readdir(dir))
-                .filter((f) => f.endsWith(".mp3"))
-                .sort() // chunk000, chunk001, ... lexical sort is correct
-                .map((f) => path.join(dir, f));
-              resolve({ dir, files, starts: await readSegmentStarts(listPath, files) });
-            } catch (err) {
-              fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
-              reject(new Error(`could not read the segments ffmpeg wrote: ${err.message}`));
-            }
-          })
-          .on("error", (err) => {
-            // ffmpeg failed after the temp dir was created — remove it here
-            // since the caller never received `dir` to clean up itself.
-            fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
-            reject(new Error(`ffmpeg failed: ${err.message}`));
-          })
-          .run();
-      })
-      .catch(reject);
-  });
-
-// Transcribe one segment file. Returns Whisper's segments with their times
-// shifted by `offsetSeconds` so they sit on the global timeline of the full
-// recording (segment N starts at N * SEGMENT_SECONDS).
-const transcribeSegment = async (filePath, offsetSeconds) => {
-  const transcription = await openai.audio.transcriptions.create({
-    file: fs.createReadStream(filePath),
-    model: "whisper-1",
-    response_format: "verbose_json",
-    language: "he",
-  });
-  const segs = transcription.segments || [];
-  return segs.map((s) => ({
-    ...s,
-    start: s.start + offsetSeconds,
-    end: s.end + offsetSeconds,
-  }));
 };
 
 transcriptionQueue.process(async (job) => {
@@ -199,29 +91,26 @@ transcriptionQueue.process(async (job) => {
       logger.warn(`[WORKER:transcription] ⚠ could not record the length (non-fatal) mediaId=${mediaId} — ${durationErr.message}`);
     }
 
-    logger.debug(`[WORKER:transcription] step 3/6 — extracting + segmenting audio (${SEGMENT_SECONDS}s chunks, 16kHz mono mp3)`);
+    logger.debug(`[WORKER:transcription] step 3/6 — extracting + splitting audio (${clipSeconds}s clips, 16kHz mono mp3)`);
     const tExtract = Date.now();
-    const { dir, files, starts } = await extractAndSegment(source.path);
+    const { dir, clips } = await splitAudio(source.path, { workDir: WORK_DIR, clipSeconds });
     segmentDir = dir;
-    logger.debug(`[WORKER:transcription] step 3/6 ✓ produced ${files.length} segment(s) (${Date.now() - tExtract}ms)`);
+    logger.debug(`[WORKER:transcription] step 3/6 ✓ produced ${clips.length} clip(s) (${Date.now() - tExtract}ms)`);
 
-    if (files.length === 0) throw new Error("ffmpeg produced no audio segments");
+    if (clips.length === 0) throw new Error("ffmpeg produced no audio segments");
 
-    logger.debug(`[WORKER:transcription] step 4/6 — transcribing ${files.length} segment(s) with Whisper (language=he)`);
+    logger.debug(`[WORKER:transcription] step 4/6 — transcribing ${clips.length} clip(s) with ${targets[0].provider}/${targets[0].model} (language=he)`);
     const tWhisper = Date.now();
+    // One per recording, so each starts again from the preferred provider.
+    const transcriber = createTranscriber(targets);
     const allSegments = [];
-    for (let i = 0; i < files.length; i++) {
-      // Where ffmpeg says this piece begins, not where an even division assumed
-      // it would — see readSegmentStarts.
-      const offset = starts[i];
+    for (const [i, clip] of clips.entries()) {
       const tSeg = Date.now();
-      const sizeMb = ((await fs.promises.stat(files[i])).size / (1024 * 1024)).toFixed(2);
-      logger.debug(`[WORKER:transcription]   segment ${i + 1}/${files.length} (${sizeMb}MB, offset=${offset}s) → Whisper`);
-      const segs = await transcribeSegment(files[i], offset);
+      const segs = await transcriber.transcribeClip(clip);
       allSegments.push(...segs);
-      logger.debug(`[WORKER:transcription]   segment ${i + 1}/${files.length} ✓ ${segs.length} segments (${Date.now() - tSeg}ms)`);
+      logger.debug(`[WORKER:transcription]   clip ${i + 1}/${clips.length} at ${clip.start}s ✓ ${segs.length} segments from ${transcriber.current().model} (${Date.now() - tSeg}ms)`);
     }
-    logger.debug(`[WORKER:transcription] step 4/6 ✓ total ${allSegments.length} segments across ${files.length} chunk(s) (${Date.now() - tWhisper}ms)`);
+    logger.debug(`[WORKER:transcription] step 4/6 ✓ total ${allSegments.length} segments across ${clips.length} clip(s) (${Date.now() - tWhisper}ms)`);
 
     if (allSegments.length === 0) throw new Error("Whisper returned no segments");
 

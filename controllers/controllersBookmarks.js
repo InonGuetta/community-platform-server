@@ -2,7 +2,7 @@
 import * as servicesBookmarks from "../services/servicesBookmarks.js";
 import { assertUserCanSeeMediaId, viewerScopeFor } from "../services/servicesVisibility.js";
 import {
-  requireSeconds, optionalSeconds, optionalId, optionalNote, optionalRect,
+  requireSeconds, optionalSeconds, optionalId, optionalNote, requireNote, optionalRect,
 } from "../lib/validate.js";
 import { badRequest, ERROR_CODES } from "../lib/AppError.js";
 
@@ -135,7 +135,8 @@ export const createBookmark = async (req, res) => {
     userId: req.user.id,
     mediaId: id,
     timestampSeconds: seconds,
-    note: optionalNote(note, "note"),
+    // Words are required at a moment of a recording, optional on a page.
+    note: hasTime ? requireNote(note, "note") : optionalNote(note, "note"),
     charPosition: position,
     charEnd: end,
     chunkId: anchorChunkId,

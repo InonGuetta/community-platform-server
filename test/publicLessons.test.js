@@ -100,7 +100,7 @@ test("the share link of a lesson that is not public names nothing", async () => 
     const res = await request(app).get("/api/public/share/7");
     assert.equal(res.status, 200);
     assert.doesNotMatch(res.text, /כי תבא|הרב כהן/);
-    assert.match(res.text, /og:title" content="שיעור בפלטפורמת הקהילה"/);
+    assert.match(res.text, /og:title" content="שיעור בקול הישיבה"/);
   } finally {
     stub.restore();
   }

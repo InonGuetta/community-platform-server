@@ -96,7 +96,10 @@ const MATRIX = {
   "get /api/media/get-all": ANY,
   "get /api/media/tags": ANY,
   "get /api/media/creators": ANY,
+  // Where the archive's date filter starts: over what the caller may see.
+  "get /api/media/date-range": ANY,
   "get /api/media/continue-watching": ANY,
+  "get /api/media/history": ANY,
   "get /api/media/:id": ANY,
   "get /api/media/:id/session-chat": ANY,
   "get /api/media/:id/stream": ANY,
@@ -112,6 +115,7 @@ const MATRIX = {
   "get /api/media/:id/download/audio": ANY,
   "get /api/media/:id/progress": ANY,
   "post /api/media/:id/progress": ANY,
+  "post /api/media/:id/view": ANY,
   "post /api/media/upload": LECTURER,
   "put /api/media/update/:id": LECTURER,
   "delete /api/media/delete/:id": LECTURER,

@@ -9,12 +9,12 @@ import { stubPoolQuery, stubPoolConnect } from "./setup.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
 import { llmQueue } from "../queue/llmQueue.js";
 import { interactiveOpenai } from "../services/transcripts/gpt.js";
+import { textModel } from "../lib/aiModels.js";
 import {
   tagPaths,
   candidateTags,
   parseTagChoices,
   buildTaggingPrompt,
-  TAGGING_MODEL,
   MAX_SUGGESTIONS,
 } from "../services/transcripts/tagging.js";
 
@@ -114,13 +114,13 @@ test("asking proposes from the summary with the small model, and stores only wha
   let sent;
   interactiveOpenai.chat.completions.create = async (params) => {
     sent = params;
-    return { model: TAGGING_MODEL, usage: { prompt_tokens: 3000, completion_tokens: 60 },
+    return { model: params.model, usage: { prompt_tokens: 3000, completion_tokens: 60 },
       choices: [{ message: { content: JSON.stringify({ tags: [{ id: 3, reason: "פרשת שמות" }, { id: 4, reason: "כבר יש" }, { id: 50 }] }) } }] };
   };
   try {
     const res = await request(app).post("/api/media/7/ai-tag-suggestions").set("Cookie", cookieFor(OWNER));
     assert.equal(res.status, 200);
-    assert.equal(sent.model, TAGGING_MODEL);
+    assert.equal(sent.model, textModel("tagging"));
     assert.deepEqual(sent.response_format, { type: "json_object" });
     const insert = tx.calls.find((c) => /INSERT INTO media_ai_tag_suggestions/.test(c.text));
     assert.equal(Number(insert.params[0]), 7);

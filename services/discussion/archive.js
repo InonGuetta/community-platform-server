@@ -9,7 +9,7 @@
 // It is the lesson chat with three parts swapped, and everything else shared:
 //
 //   finding passages  hybrid retrieval across lessons (keyword + the HNSW
-//                     vector index, RRF, GPT-4o rerank) — the library-wide
+//                     vector index, RRF, LLM rerank) — the library-wide
 //                     search's own statement (../transcripts/search.js →
 //                     hybridSearchSql), with the visibility predicate of
 //                     lib/permissions.js INSIDE each ranking CTE: a filter
@@ -40,7 +40,7 @@ import {
 // and an answer that cites more than eight places is not read.
 //
 // Sixteen candidates, not the library search's 40: every one is read whole by
-// the GPT-4o rerank, which is most of a question's cost. Measured live on
+// the LLM rerank, which is most of a question's cost. Measured live on
 // 2026-11-05 with 30 candidates: $0.066 for the search against $0.008 for the
 // answer itself.
 export const CANDIDATE_LIMIT = 16;

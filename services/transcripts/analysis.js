@@ -9,7 +9,8 @@
 import { logger } from "../../lib/logger.js";
 import { env } from "../../lib/env.js";
 import { completionText, completionJson } from "../../lib/openaiClient.js";
-import { openai as baseOpenai, GPT_MODEL } from "./gpt.js";
+import { completionParams } from "../../lib/aiModels.js";
+import { openai as baseOpenai } from "./gpt.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 
 // Metered as "summary" — the line this module's calls appear on in the
@@ -59,7 +60,7 @@ const analysisPrompt = (min, max) => `אתה מנתח תוכן מומחה. תק�
 
 const summarizeBatch = async (text) => {
   const r = await openai.chat.completions.create({
-    model: GPT_MODEL,
+    ...completionParams("summary"),
     messages: [
       { role: "system", content: ANALYSIS_MAP_PROMPT },
       { role: "user", content: text },
@@ -160,12 +161,11 @@ export const analyzeTranscript = async (rawText, keyPointCap = MAX_KEY_POINTS) =
   }
 
   const r = await openai.chat.completions.create({
-    model: GPT_MODEL,
+    ...completionParams("summary", { response_format: { type: "json_object" } }),
     messages: [
       { role: "system", content: analysisPrompt(min, max) },
       { role: "user", content: input },
     ],
-    response_format: { type: "json_object" },
   });
 
   // Validate the SHAPE, not just the syntax. Both callers write this straight to

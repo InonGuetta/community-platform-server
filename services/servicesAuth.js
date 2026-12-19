@@ -106,8 +106,47 @@ const hashOf = (token) => createHash("sha256").update(String(token)).digest("hex
 // callback — and the reset flow would have made it four. The claims are what
 // verifyToken reads back, and three copies of them is three chances for one to
 // carry a field the others do not.
-export const issueSessionToken = (user) =>
-  jwt.sign({ id: user.id, email: user.email, role: user.role }, env.jwtSecret, { expiresIn: "7d" });
+//
+// `remember` is the sign-in form's "זכור אותי", and only that form sends it:
+//   true      — 30 days, in a cookie that outlives the browser.
+//   false     — a cookie that ends when the browser closes. The token itself
+//               still expires in 7 days, for the browser that restores its
+//               session cookies on restart.
+//   undefined — every other way in (sign-up, a provider, a password reset):
+//               7 days, as it always was.
+// A boolean is written into the token as `rem`, so a token re-issued for the
+// same session (a password change) keeps the kind of session it was.
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** @param {boolean | undefined} remember @returns {{ days: number, persistent: boolean }} */
+export const sessionTerm = (remember) =>
+  remember === true ? { days: 30, persistent: true } : { days: 7, persistent: remember !== false };
+
+/** The cookie's Max-Age in ms, or undefined for a cookie that ends with the browser. @param {boolean | undefined} remember */
+export const sessionCookieMaxAge = (remember) => {
+  const { days, persistent } = sessionTerm(remember);
+  return persistent ? days * DAY_MS : undefined;
+};
+
+/** @param {{ id: number, email: string, role: string }} user @param {boolean} [remember] */
+export const issueSessionToken = (user, remember) =>
+  jwt.sign(
+    { id: user.id, email: user.email, role: user.role, ...(typeof remember === "boolean" && { rem: remember }) },
+    env.jwtSecret,
+    { expiresIn: `${sessionTerm(remember).days}d` }
+  );
+
+/**
+ * The `remember` a session token was issued with — undefined for one issued
+ * without it. Read from a token verifyToken has already accepted, so this
+ * decodes and does not verify again.
+ * @param {string | undefined} token @returns {boolean | undefined}
+ */
+export const rememberOf = (token) => {
+  const payload = token ? jwt.decode(token) : null;
+  const rem = payload && typeof payload === "object" ? payload.rem : undefined;
+  return typeof rem === "boolean" ? rem : undefined;
+};
 
 // The roles somebody may ASK to be. A student is the default and needs no
 // approval; the other two are requests an admin decides on.
@@ -261,7 +300,8 @@ export const verifyEmail = async (token) => {
 // object reached normalizeEmail / bcrypt.compare and threw a TypeError — a 500
 // for what is a malformed request. Same answer as wrong credentials, so a type
 // probe learns nothing more than a wrong password would.
-export const login = async (email, password) => {
+/** @param {unknown} email @param {unknown} password @param {boolean} [remember] the form's "זכור אותי" — see issueSessionToken */
+export const login = async (email, password, remember) => {
   if (typeof email !== "string" || typeof password !== "string") {
     throw unauthorized("Invalid credentials", ERROR_CODES.INVALID_CREDENTIALS);
   }
@@ -274,7 +314,7 @@ export const login = async (email, password) => {
   const valid = await bcrypt.compare(password, hashToCompare);
   if (!user || !valid) throw unauthorized("Invalid credentials", ERROR_CODES.INVALID_CREDENTIALS);
 
-  const token = issueSessionToken(user);
+  const token = issueSessionToken(user, remember);
   // The phone in the shape getMe gives it (migration 054) — the client reads
   // `phone`, and a sign-in through the form does not reload the page to ask.
   const { password_hash, phone_e164: _e164, phone_verified_at: _verified, ...safeUser } = user;

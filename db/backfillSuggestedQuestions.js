@@ -12,7 +12,7 @@ import { LANGUAGE_CODES } from "../lib/languages.js";
 //     npm run backfill:questions -- --dry     # lists the lessons, no OpenAI call
 //     npm run backfill:questions              # writes
 //
-// One gpt-4o call per lesson, from its summary — about a quarter of a cent
+// One LLM call per lesson, from its summary — about a quarter of a cent
 // each, recorded in the admin's cost panel like any other call. Only lessons
 // with a summary and questions missing in some language: a second run changes
 // nothing, and a lesson the worker has done since is left alone. A lesson's

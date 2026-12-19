@@ -3,23 +3,24 @@ import * as servicesAuth from "../services/servicesAuth.js";
 import { sendPasswordResetEmail, sendVerificationEmail } from "../lib/mailer.js";
 import { notifyAdmins, NOTIFICATION_TYPES } from "../services/servicesNotifications.js";
 import { AppError, badRequest } from "../lib/AppError.js";
-import { normalizeEmail, optionalLocale } from "../lib/validate.js";
+import { normalizeEmail, optionalBoolean, optionalLocale } from "../lib/validate.js";
 import { env } from "../lib/env.js";
 import { logger } from "../lib/logger.js";
 import { captureError } from "../lib/monitoring.js";
 import { OAUTH_PROVIDERS, newOAuthChallenge } from "../lib/oauthProviders.js";
 
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-
-const cookieOptions = () => ({
+// How long the cookie lives follows `remember` — see sessionTerm in
+// servicesAuth, which decides it for the token too, so the two cannot disagree.
+const cookieOptions = (remember) => ({
   httpOnly: true,
   sameSite: "lax",
   secure: env.isProduction,
-  maxAge: SEVEN_DAYS_MS,
+  maxAge: servicesAuth.sessionCookieMaxAge(remember),
   path: "/",
 });
 
-const setAuthCookie = (res, token) => res.cookie("token", token, cookieOptions());
+/** @param {any} res @param {string} token @param {boolean} [remember] */
+const setAuthCookie = (res, token, remember) => res.cookie("token", token, cookieOptions(remember));
 const clearAuthCookie = (res) => res.clearCookie("token", { ...cookieOptions(), maxAge: undefined });
 
 // REG-11. An admin used to learn of a role request only by happening to open the
@@ -66,8 +67,10 @@ export const register = async (req, res) => {
 export const login = async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) throw badRequest("Email and password are required");
-  const { user, token } = await servicesAuth.login(email, password);
-  setAuthCookie(res, token);
+  // "זכור אותי". Absent — an older client — keeps the 7 days it always had.
+  const remember = optionalBoolean(req.body.remember, "remember") ?? undefined;
+  const { user, token } = await servicesAuth.login(email, password, remember);
+  setAuthCookie(res, token, remember);
   res.status(200).json({ user });
 };
 
@@ -245,11 +248,13 @@ export const updateProfile = async (req, res) => {
 
 // Changing the password ends every other session, including any the person doing
 // it has open elsewhere — so this one is re-issued, or they would be signed out
-// of the tab they just used.
+// of the tab they just used. Re-issued as the same kind of session: one that was
+// to end with the browser must not quietly become a 30-day one.
 export const changePassword = async (req, res) => {
   const { currentPassword, newPassword } = req.body ?? {};
   await servicesAuth.changePassword(req.user.id, currentPassword, newPassword);
-  setAuthCookie(res, servicesAuth.issueSessionToken(req.user));
+  const remember = servicesAuth.rememberOf(req.cookies?.token);
+  setAuthCookie(res, servicesAuth.issueSessionToken(req.user, remember), remember);
   res.status(200).json({ message: "Password changed" });
 };
 

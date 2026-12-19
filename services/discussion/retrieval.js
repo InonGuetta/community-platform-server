@@ -10,7 +10,7 @@
 // that clause is applied.
 //
 // Same shape of answer as the library-wide search in ../transcripts/search.js
-// (keyword + vector, fused by RRF, reranked by GPT-4o), with two differences
+// (keyword + vector, fused by RRF, reranked by the LLM), with two differences
 // that are the reason this is a module of its own rather than a fourth mode
 // there:
 //

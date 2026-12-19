@@ -13,7 +13,8 @@ import { completionJson } from "../../lib/openaiClient.js";
 import { notFound, badRequest, ERROR_CODES } from "../../lib/AppError.js";
 import { analyzeTranscript, keyPointRange } from "./analysis.js";
 import { markDoneUnlessAnalyzing } from "./status.js";
-import { openai as baseOpenai, GPT_MODEL } from "./gpt.js";
+import { completionParams } from "../../lib/aiModels.js";
+import { openai as baseOpenai } from "./gpt.js";
 import { meterOpenAI } from "../../lib/openaiClient.js";
 
 // Metered as "headings" — the line this module's calls appear on in the
@@ -85,14 +86,13 @@ export const generateKeyPointHeadings = async (mediaId) => {
 
   const userContent = `נקודות מפתח:\n${keyPoints.map((p, i) => `${i + 1}. ${p}`).join("\n")}\n\nקטעי התמלול:\n${chunkView}`;
 
-  logger.debug(`[BE:svc] generateKeyPointHeadings mediaId=${mediaId} — ${keyPoints.length} key points over ${chunks.rows.length} chunks → GPT-4o`);
+  logger.debug(`[BE:svc] generateKeyPointHeadings mediaId=${mediaId} — ${keyPoints.length} key points over ${chunks.rows.length} chunks`);
   const response = await openai.chat.completions.create({
-    model: GPT_MODEL,
+    ...completionParams("headings", { response_format: { type: "json_object" } }),
     messages: [
       { role: "system", content: HEADINGS_PROMPT },
       { role: "user", content: userContent },
     ],
-    response_format: { type: "json_object" },
   });
 
   const parsed = completionJson(response, "generateKeyPointHeadings");
