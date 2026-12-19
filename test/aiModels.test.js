@@ -2,7 +2,7 @@ import "./setup.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
-import { TEXT_MODELS, completionParams, textModel, transcriptionTarget } from "../lib/aiModels.js";
+import { TEXT_MODELS, completionParams, textModel, transcriptionTargets } from "../lib/aiModels.js";
 import { makeOpenAI } from "../lib/openaiClient.js";
 import { PRICES, costOf } from "../services/servicesAiUsage.js";
 
@@ -45,8 +45,7 @@ test("a purpose with no model is an error, not a call to an undefined model", ()
 // A model without a price is recorded at $0, and the monthly cap never fires.
 test("every model in use has a price", () => {
   for (const model of Object.values(TEXT_MODELS)) assert.ok(PRICES[model], `${model} has no price`);
-  for (const key of [undefined, "gsk_test"]) {
-    const { model } = withEnv({ GROQ_API_KEY: key, GROQ_TRANSCRIPTION_MODEL: undefined }, transcriptionTarget);
+  for (const { model } of withEnv({ GROQ_API_KEY: "gsk_test", GROQ_TRANSCRIPTION_MODEL: undefined }, transcriptionTargets)) {
     assert.ok(costOf({ model, audioSeconds: 3600 }) > 0, `${model} has no price`);
   }
   assert.ok(Math.abs(costOf({ model: "whisper-large-v3", audioSeconds: 3600 }) - 0.111) < 1e-9);
@@ -54,12 +53,25 @@ test("every model in use has a price", () => {
 });
 
 test("recordings go to Groq only once its key is set, and with that key", () => {
-  assert.equal(withEnv({ GROQ_API_KEY: undefined }, transcriptionTarget).provider, "openai");
-  const target = withEnv({ GROQ_API_KEY: "gsk_test", GROQ_TRANSCRIPTION_MODEL: undefined }, transcriptionTarget);
-  assert.equal(target.provider, "groq");
-  const client = makeOpenAI(3, undefined, target);
+  const names = (list) => list.map((t) => `${t.provider}/${t.model}`);
+  assert.deepEqual(names(withEnv({ GROQ_API_KEY: undefined }, transcriptionTargets)), ["openai/whisper-1"]);
+
+  const targets = withEnv({ GROQ_API_KEY: "gsk_test", GROQ_TRANSCRIPTION_MODEL: undefined }, transcriptionTargets);
+  assert.deepEqual(names(targets), ["groq/whisper-large-v3-turbo", "groq/whisper-large-v3", "openai/whisper-1"]);
+  const client = makeOpenAI(0, undefined, targets[0]);
   assert.equal(client.baseURL, "https://api.groq.com/openai/v1");
   assert.equal(client.apiKey, "gsk_test");
+  assert.match(makeOpenAI(0, undefined, targets[2]).baseURL, /api\.openai\.com/);
+
+  const full = withEnv({ GROQ_API_KEY: "gsk_test", GROQ_TRANSCRIPTION_MODEL: "whisper-large-v3" }, transcriptionTargets);
+  assert.deepEqual(names(full), ["groq/whisper-large-v3", "openai/whisper-1"], "a model is not its own replacement");
+});
+
+// Past the first minute of a clip Groq returns stretches of speech as empty
+// segments: 10-19% of the words, with nothing to show for it.
+test("Groq is never sent a clip longer than a minute", () => {
+  const targets = withEnv({ GROQ_API_KEY: "gsk_test" }, transcriptionTargets);
+  for (const t of targets.filter((x) => x.provider === "groq")) assert.ok(t.clipSeconds <= 60);
 });
 
 // Everyone else keeps OpenAI's address and OpenAI's key: the Groq key must not

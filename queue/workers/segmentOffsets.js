@@ -8,7 +8,7 @@
 // rule moves somewhere it can be driven directly, the plumbing stays put.
 //
 // What it parses is ffmpeg's segment list. The offsets were previously computed
-// as `index * SEGMENT_SECONDS`, which is not true of the files ffmpeg actually
+// as `index * clipSeconds`, which is not true of the files ffmpeg actually
 // writes: the muxer cuts on a frame boundary, so each piece runs a little past
 // the requested length and the excess accumulates in one direction down the
 // recording. Nothing measured it; the number was assumed. Asking the muxer to

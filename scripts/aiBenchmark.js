@@ -17,19 +17,20 @@
 // like any other call: about a dollar for gpt-4o, a few cents for a small model.
 import "dotenv/config";
 import fs from "fs/promises";
-import { createReadStream } from "fs";
 import os from "os";
 import path from "path";
 import ffmpegPath from "ffmpeg-static";
 import { spawnSync } from "child_process";
 import { pool } from "../db/pool.js";
 import { env } from "../lib/env.js";
-import { completionParams, textModel, transcriptionTarget } from "../lib/aiModels.js";
+import { completionParams, textModel, transcriptionTargets } from "../lib/aiModels.js";
 import { makeOpenAI, meterOpenAI } from "../lib/openaiClient.js";
 import { isLocalKey, localPathOf } from "../lib/storage.js";
 import { costOf } from "../services/servicesAiUsage.js";
 import { embedQuery } from "../services/servicesEmbeddings.js";
 import { getTagTree } from "../services/servicesTags.js";
+import { splitAudio } from "../queue/workers/audioClips.js";
+import { createTranscriber } from "../queue/workers/transcribeClips.js";
 // Straight from their files, not the barrel: that one opens the queues, and a
 // script holding a Redis connection never exits.
 import { analyzeTranscript } from "../services/transcripts/analysis.js";
@@ -240,8 +241,10 @@ const benchmarkText = async () => {
 };
 
 const benchmarkAudio = async () => {
-  const target = transcriptionTarget();
-  const client = meterOpenAI(makeOpenAI(3, undefined, target), "transcription");
+  // The preferred one alone: a run that quietly finished on another model would
+  // be judged under the wrong name.
+  const [target] = transcriptionTargets();
+  const client = meterOpenAI(makeOpenAI(0, undefined, target), "transcription");
   console.log(`transcribing with ${target.provider}/${target.model}`);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ai-benchmark-"));
   try {
@@ -249,20 +252,20 @@ const benchmarkAudio = async () => {
       const { title, s3_key: key } = await lessonOf(id);
       if (!isLocalKey(key)) throw new Error("the recording is not on this machine");
       const clip = path.join(dir, `${id}.mp3`);
-      // The worker's own encoding, so both are judged on the same sound.
       const cut = spawnSync(/** @type {any} */ (ffmpegPath), [
-        "-y", "-ss", String(start), "-t", String(AUDIO_SECONDS), "-i", localPathOf(key),
-        "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", clip,
+        "-y", "-ss", String(start), "-t", String(AUDIO_SECONDS), "-i", localPathOf(key), "-vn", clip,
       ]);
       if (cut.status !== 0) throw new Error("ffmpeg could not cut the clip");
-      const res = await client.audio.transcriptions.create({
-        file: createReadStream(clip), model: target.model, response_format: "verbose_json", language: "he",
-      });
-      const segments = (res.segments ?? []).map(({ start: s, end: e, text }) => ({ start: s, end: e, text }));
+      // From here on, what the worker does to a recording.
+      const { clips } = await splitAudio(clip, { workDir: dir, clipSeconds: target.clipSeconds });
+      const { transcribeClip } = createTranscriber([{ ...target, client }]);
+      const segments = [];
+      for (const c of clips) segments.push(...(await transcribeClip(c)));
       if (segments.length === 0) throw new Error("no timed segments came back");
-      return { title, seconds: res.duration, words: words(res.text), segments, text: res.text };
+      const text = segments.map((s) => s.text.trim()).join(" ");
+      return { title, words: words(text), segments: segments.map(({ start: s, end: e, text: t }) => ({ start: s, end: e, text: t })), text };
     });
-    const seconds = results.reduce((n, r) => n + (Number(r.seconds) || 0), 0);
+    const seconds = AUDIO_SECONDS * results.filter((r) => !r.error).length;
     await save(`audio-${target.model}`, {
       model: target.model, at: new Date().toISOString(), costUsd: costOf({ model: target.model, audioSeconds: seconds }), results,
     });
