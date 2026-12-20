@@ -18,7 +18,7 @@
 // the rest. gpt-6.1-terra reads 95–97% of such a page, at ten times the price:
 // "book_scan" in lib/aiModels.js is the line to change.
 import { logger } from "../../lib/logger.js";
-import { AppError, badRequest, notFound, ERROR_CODES } from "../../lib/AppError.js";
+import { AppError, badRequest, notFound, ERROR_CODES, storedReason } from "../../lib/AppError.js";
 import { completionParams, textModel } from "../../lib/aiModels.js";
 import { completionText, meterOpenAI } from "../../lib/openaiClient.js";
 import { readMediaBuffer } from "../../lib/storage.js";
@@ -33,7 +33,7 @@ import { bookPageTexts, pagesReadBy, savePage, saveProgress } from "./bookPages.
 import { saveTextChunks } from "./chunks.js";
 import { openai as baseOpenai } from "./gpt.js";
 import { queueLlmForMedia } from "./pipeline.js";
-import { markAnalyzing } from "./status.js";
+import { markAnalyzing, markFailed } from "./status.js";
 
 const openai = meterOpenAI(baseOpenai, "book_scan");
 
@@ -210,14 +210,26 @@ export const scanBook = async (mediaId) => {
   const chunkCount = await saveTextChunks(mediaId, text, pageOffsets);
   if (chunkCount === 0) throw badRequest("No readable text in the file", ERROR_CODES.DOCUMENT_NO_TEXT);
 
+  // 'analyzing' promises a summary on its way, so the job that writes it is
+  // queued straight after — and if it cannot be, the row says so rather than
+  // waiting at 'analyzing' with no job behind it, which this job (one attempt)
+  // would never come back to correct. Marked before the add, not after: the
+  // summary job may run beside this one and reach 'done' first.
   await markAnalyzing(mediaId, { textQuality: textQuality(text) });
+  try {
+    await queueLlmForMedia(mediaId);
+  } catch (err) {
+    await markFailed(mediaId, { errorMessage: storedReason(err) });
+    throw err;
+  }
   // Best-effort, as everywhere: without it the book is still found by its
-  // words, and backfill:embeddings completes it.
+  // words, and backfill:embeddings completes it. After the queueing, so that
+  // minutes of it on a long book are not minutes in which a stopped worker
+  // strands the row.
   try {
     await embedChunksForMedia(mediaId);
   } catch (err) {
     logger.error(`[BE:svc] scanBook mediaId=${mediaId} — embedding failed (non-fatal): ${err.message}`);
   }
-  await queueLlmForMedia(mediaId);
   logger.info(`[BE:svc] scanBook mediaId=${mediaId} ✓ ${read.length} page(s), ${chunkCount} chunk(s)`);
 };
