@@ -57,7 +57,7 @@
       "UNSUPPORTED_TEXT_FORMAT": "No se puede generar un resumen a partir de este tipo de archivo. Formatos admitidos: PDF, DOCX, TXT.",
       "DOCUMENT_UNREADABLE": "El archivo no se puede leer: puede estar dañado o protegido con contraseña.",
       "OLD_DOC_FORMAT": "El antiguo formato .doc no se puede resumir. Guarda el archivo como .docx e inténtalo de nuevo.",
-      "DOCUMENT_SCANNED": "El archivo parece un documento escaneado: imágenes sin capa de texto. Un resumen necesita un archivo del que se pueda extraer el texto.",
+      "DOCUMENT_SCANNED": "El archivo parece un documento escaneado: imágenes sin capa de texto. «Escanear el libro», en la página del libro, lee el texto de las imágenes y escribe un resumen.",
       "DOCUMENT_TOO_SHORT": "No se encontró suficiente texto legible en el archivo ({{words}} palabras). Se necesitan al menos {{min}} palabras para un resumen.",
       "DOCUMENT_NO_TEXT": "No se encontró texto legible en el archivo.",
       "AI_BUDGET_EXCEEDED": "Se alcanzó el límite mensual de coste de la IA. Será posible un nuevo procesamiento el mes que viene, o cuando un administrador suba el límite.",

@@ -143,5 +143,5 @@ test("the LLM worker has a processor for every action's job name", async () => {
   assert.match(source, /for \(const \[name, action\] of Object\.entries\(AI_ACTIONS\)\)/);
   assert.match(source, /llmQueue\.process\(action\.jobName,/);
   assert.match(source, /runAiAction\(mediaId,/);
-  assert.deepEqual(Object.values(AI_ACTIONS).map((a) => a.jobName).sort(), ["hebrew-fix", "key-point-headings"]);
+  assert.deepEqual(Object.values(AI_ACTIONS).map((a) => a.jobName).sort(), ["book-scan", "hebrew-fix", "key-point-headings"]);
 });

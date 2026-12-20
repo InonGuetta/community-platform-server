@@ -1,10 +1,11 @@
 // @ts-check
-// The two on-demand AI actions on a transcript — "תיקון עברית" and "כותרות
-// משנה" — as queued work with a status (PRD PIPE-5, NFR-4; migration 039).
+// The on-demand AI actions on a transcript — "תיקון עברית", "כותרות משנה" and
+// "סריקת הספר" — as queued work with a status (PRD PIPE-5, PIPE-14, NFR-4;
+// migrations 039 and 057).
 //
 // The request CLAIMS the action and queues it; the LLM worker RUNS it; the
 // page polls the transcript row until the status settles. The work itself is
-// unchanged — it is hebrew.js and headings.js, called from the worker instead
+// unchanged — it is hebrew.js, headings.js and bookScan.js, called from the worker instead
 // of from a request handler.
 import { pool } from "../../db/pool.js";
 import { llmQueue } from "../../queue/llmQueue.js";
@@ -14,6 +15,7 @@ import { withTimeout } from "../../lib/timeout.js";
 import { assertWithinAiBudget } from "../servicesAiUsage.js";
 import { fixHebrewTranscript } from "./hebrew.js";
 import { generateKeyPointHeadings } from "./headings.js";
+import { assertCanScanBook } from "./bookPages.js";
 
 // Each action: the prefix of its three columns (migration 039), the name of its
 // job on the LLM queue, the work, and the check that can refuse it at once —
@@ -51,6 +53,14 @@ export const AI_ACTIONS = Object.freeze({
       }
     },
   },
+  bookScan: {
+    column: "book_scan",
+    jobName: "book-scan",
+    // Loaded when it runs, in the worker: it brings a PDF engine and a canvas,
+    // which the API process — it only queues — has no use for.
+    run: async (mediaId) => (await import("./bookScan.js")).scanBook(mediaId),
+    precheck: assertCanScanBook,
+  },
 });
 
 // A claim older than this is treated as abandoned: the worker that took it
@@ -58,6 +68,7 @@ export const AI_ACTIONS = Object.freeze({
 // limit the button would be refused with "already running" forever. Longer
 // than the slowest real run — a multi-hour lecture's Hebrew correction is a
 // few minutes — by a wide margin.
+// A book scan can be longer, and renews its claim with every page it reads.
 export const AI_ACTION_STALE_MINUTES = 30;
 
 // How long to wait for Redis to accept the job. With Redis down, Bull does not

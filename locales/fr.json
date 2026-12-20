@@ -57,7 +57,7 @@
       "UNSUPPORTED_TEXT_FORMAT": "Un résumé ne peut pas être produit à partir de ce type de fichier. Formats pris en charge : PDF, DOCX, TXT.",
       "DOCUMENT_UNREADABLE": "Le fichier ne peut pas être lu — il est peut-être endommagé ou protégé par mot de passe.",
       "OLD_DOC_FORMAT": "L'ancien format .doc ne peut pas être résumé. Enregistrez le fichier en .docx et réessayez.",
-      "DOCUMENT_SCANNED": "Le fichier ressemble à un document numérisé — des images sans couche de texte. Un résumé nécessite un fichier dont le texte peut être extrait.",
+      "DOCUMENT_SCANNED": "Le fichier ressemble à un document numérisé — des images sans couche de texte. « Numériser le livre », sur la page du livre, lit le texte à partir des images et rédige un résumé.",
       "DOCUMENT_TOO_SHORT": "Pas assez de texte lisible dans le fichier ({{words}} mots). Il faut au moins {{min}} mots pour un résumé.",
       "DOCUMENT_NO_TEXT": "Aucun texte lisible n'a été trouvé dans le fichier.",
       "AI_BUDGET_EXCEEDED": "Le plafond mensuel de coût de l'IA est atteint. Un nouveau traitement sera possible le mois prochain, ou après qu'un administrateur aura relevé le plafond.",

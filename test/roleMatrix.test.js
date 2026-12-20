@@ -131,6 +131,8 @@ const MATRIX = {
   "post /api/transcripts/:mediaId/trigger": LECTURER,
   "post /api/transcripts/:mediaId/fix-hebrew": LECTURER,
   "post /api/transcripts/:mediaId/key-point-headings": LECTURER,
+  "post /api/transcripts/:mediaId/scan-book": LECTURER,
+  "get /api/transcripts/:mediaId/pages/:page": ANY,
 
   // ── Courses ── create, edit, roster: lecturer, on courses they teach
   // (assertCanManageCourse). Handing a course to another lecturer is the

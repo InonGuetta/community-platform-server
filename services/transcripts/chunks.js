@@ -8,6 +8,7 @@ import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/transaction.js";
 import { chunkTextByParagraph } from "../../lib/textChunks.js";
 import { canScopeSeeMediaId } from "../servicesVisibility.js";
+import { isScanOutdated } from "./bookPages.js";
 import { logger } from "../../lib/logger.js";
 import { notFound, ERROR_CODES } from "../../lib/AppError.js";
 
@@ -283,6 +284,7 @@ export const getTranscriptByMediaId = async (mediaId, scope = { courses: [], dra
     ...transcript.rows[0],
     chunks: chunks.rows,
     timing: timing.rows[0]?.anchors ?? null,
+    book_scan_outdated: isScanOutdated(transcript.rows[0]),
   };
 };
 

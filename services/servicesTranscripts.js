@@ -8,7 +8,9 @@
 //   transcripts/analysis.js   transcript → { summary, key_points }
 //   transcripts/hebrew.js     correcting Yiddish-accented Hebrew, on demand
 //   transcripts/headings.js   placing the key points on the timeline
-//   transcripts/aiActions.js  the two above as queued work with a status
+//   transcripts/bookPages.js  a scanned book's pages: the table, and reading one
+//   transcripts/bookScan.js   scanning them off their pictures (loaded by the worker)
+//   transcripts/aiActions.js  the three above as queued work with a status
 //   transcripts/search.js     keyword / semantic / hybrid + LLM rerank
 //   transcripts/tagging.js    tags the LLM proposes from the summary (imported directly)
 //   transcripts/questions.js  the chat's starting questions (imported directly)
@@ -26,6 +28,7 @@
 // ask whether it belongs here at all.
 
 export {
+  createTranscriptRow,
   markPending,
   markProcessing,
   markAnalyzing,
@@ -50,7 +53,9 @@ export { fixHebrewTranscript } from "./transcripts/hebrew.js";
 
 export { generateKeyPointHeadings } from "./transcripts/headings.js";
 
-// The two above, as queued work with a status (PIPE-5): the request claims and
+export { getBookPage } from "./transcripts/bookPages.js";
+
+// The three above, as queued work with a status (PIPE-5): the request claims and
 // queues, the LLM worker runs.
 export { requestAiAction, runAiAction, AI_ACTIONS, AI_ACTION_STALE_MINUTES } from "./transcripts/aiActions.js";
 

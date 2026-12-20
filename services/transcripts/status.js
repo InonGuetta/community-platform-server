@@ -33,6 +33,18 @@ export const markPending = (mediaId) =>
     [mediaId]
   );
 
+/**
+ * A row with no run behind it: something other than the pipeline needs one to
+ * write on (a book scan, bookScan.js). No status, which reads as "no summary was
+ * asked for" — the column's default, 'pending', would have the page wait for one.
+ * @param {number|string} mediaId
+ */
+export const createTranscriptRow = (mediaId) =>
+  pool.query(
+    "INSERT INTO transcripts (media_id, status) VALUES ($1, NULL) ON CONFLICT (media_id) DO NOTHING",
+    [mediaId]
+  );
+
 /** A worker has picked the run up. @param {number|string} mediaId */
 export const markProcessing = (mediaId) =>
   pool.query("UPDATE transcripts SET status='processing', updated_at=NOW() WHERE media_id=$1", [mediaId]);

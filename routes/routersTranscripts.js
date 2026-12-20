@@ -19,10 +19,9 @@ const searchLimiter = userRateLimit({
   message: "Too many searches, please try again in a minute",
 });
 
-// The two on-demand AI routes run synchronously inside the request and issue a
-// GPT-4o call per batch — a three-hour transcript is roughly a dozen paid calls
-// over several minutes. The in-flight lock stops the same media being processed
-// twice at once; this caps how fast the whole library can be worked through.
+// The on-demand AI routes each queue a run of paid calls — a dozen for a
+// three-hour transcript, one per page for a book. The claim on the row stops the
+// same media being processed twice at once; this caps how fast the whole library can be worked through.
 const aiLimiter = userRateLimit({
   windowMs: 60 * 1000,
   max: 5,
@@ -40,5 +39,8 @@ router.post("/:mediaId/trigger", canEdit, validateIntParam("mediaId"), controlle
 // requireRole BEFORE the limiter: a refused caller must not spend the budget.
 router.post("/:mediaId/fix-hebrew", canEdit, aiLimiter, validateIntParam("mediaId"), controllersTranscripts.fixHebrew);
 router.post("/:mediaId/key-point-headings", canEdit, aiLimiter, validateIntParam("mediaId"), controllersTranscripts.generateKeyPointHeadings);
+router.post("/:mediaId/scan-book", canEdit, aiLimiter, validateIntParam("mediaId"), controllersTranscripts.scanBook);
+// A scanned book's page, for whoever may read the book: its words and their places.
+router.get("/:mediaId/pages/:page", validateIntParam("mediaId"), validateIntParam("page"), controllersTranscripts.getBookPage);
 
 export default router;

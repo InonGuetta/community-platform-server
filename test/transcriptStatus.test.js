@@ -5,7 +5,7 @@ import path from "node:path";
 import { pool } from "../db/pool.js";
 import { stubPoolQuery } from "./setup.js";
 import {
-  markPending, markProcessing, markAnalyzing, markDone, markDoneUnlessAnalyzing, markFailed,
+  createTranscriptRow, markPending, markProcessing, markAnalyzing, markDone, markDoneUnlessAnalyzing, markFailed,
 } from "../services/transcripts/status.js";
 import { getMediaSource } from "../services/servicesMedia.js";
 import { attemptsAllowed, isFinalAttempt } from "../queue/workers/jobAttempts.js";
@@ -32,6 +32,14 @@ const sent = async (call) => {
 test("pending: the row is created or reset, with the last run's reason cleared", async () => {
   assert.deepEqual(await sent(() => markPending(7)), {
     sql: "INSERT INTO transcripts (media_id, status) VALUES ($1, 'pending') ON CONFLICT (media_id) DO UPDATE SET status='pending', error_message=NULL, updated_at=NOW()",
+    params: [7],
+  });
+});
+
+// For work that is not the pipeline's (a book scan): no run, so no status.
+test("a row with no run behind it has no status, and one that exists is left alone", async () => {
+  assert.deepEqual(await sent(() => createTranscriptRow(7)), {
+    sql: "INSERT INTO transcripts (media_id, status) VALUES ($1, NULL) ON CONFLICT (media_id) DO NOTHING",
     params: [7],
   });
 });

@@ -29,7 +29,8 @@ import { recordAiUsage, monthUsageReport, monthSpendUsd } from "../services/serv
 import { monthSmsReport, recentVerificationSends } from "../services/servicesSms.js";
 import { getPhoneState, startPhoneVerification, verifyPhoneCode, removePhone, hashCode as hashPhoneCode } from "../services/servicesPhone.js";
 import { smsConfigured as smsConfiguredSmoke } from "../lib/sms.js";
-import { getTranscriptByMediaId } from "../services/servicesTranscripts.js";
+import { createTranscriptRow, getTranscriptByMediaId } from "../services/servicesTranscripts.js";
+import { bookPageTexts, getBookPage, pagesReadBy, savePage, saveProgress } from "../services/transcripts/bookPages.js";
 import { getAiTagSuggestions, approveAiTags, dismissAiTags } from "../services/transcripts/tagging.js";
 import { setJoinCode, requestToJoin, getPendingJoinRequests, getMyJoinRequests, decideJoinRequest } from "../services/servicesCourseJoin.js";
 import { startRecording, savePart, finishRecording, recordConsent, consentsFor, openRecordingInRoom, saveChatMessage, getLessonChat, PARTS_DIR } from "../services/servicesSessionRecordings.js";
@@ -1570,6 +1571,42 @@ const checks = [
       const { rows: [anyLesson] } = await pool.query("SELECT id FROM media_items ORDER BY id LIMIT 1");
       if (anyLesson) await getPublicMedia(anyLesson.id);
       return `${rows.length} public lesson(s)${rows.length ? `: ${rows.map((r) => r.id).join(", ")}` : ""}; guest read ok`;
+    },
+  },
+  {
+    // PIPE-14 (migration 057): a scanned page upserted with its ::jsonb cast, the
+    // progress and the reads, through the services' own statements on a real PDF
+    // book — inside a transaction that is rolled back.
+    name: "a scanned book's pages (migration 057)",
+    run: async () => {
+      const { rows } = await pool.query(
+        "SELECT id FROM media_items WHERE media_type = 'text' AND s3_key ILIKE '%.pdf' ORDER BY id LIMIT 1"
+      );
+      if (rows.length === 0) return "skipped — no PDF book to ask about";
+      const mediaId = rows[0].id;
+      const client = await pool.connect();
+      const original = pool.query;
+      try {
+        await client.query("BEGIN");
+        pool.query = client.query.bind(client);
+        /** @type {import("../services/transcripts/bookPages.js").ScannedPage} */
+        const page = { width: 1600, height: 2200, lines: [{ y: 10, h: 20, words: [["בראשית", 900, 80], ["ברא", 800, 60]] }] };
+        await createTranscriptRow(mediaId);
+        await savePage(mediaId, 9999, "smoke", page);
+        await savePage(mediaId, 9999, "smoke", page);
+        await saveProgress(mediaId, "smoke", 1, 1);
+        if (!(await pagesReadBy(mediaId, "smoke")).has(9999)) throw new Error("the saved page is not listed");
+        if ((await bookPageTexts(mediaId)).at(-1) !== "בראשית ברא") throw new Error("the page's text did not read back");
+        const back = await getBookPage(mediaId, 9999, { courses: UNRESTRICTED, drafts: UNRESTRICTED });
+        if (back.lines?.[0]?.words?.[1]?.[1] !== 800) throw new Error("the page did not read back");
+        const transcript = await getTranscriptByMediaId(mediaId, { courses: UNRESTRICTED, drafts: UNRESTRICTED });
+        if (!transcript.book_scan_outdated || transcript.book_scan_pages !== 1) throw new Error("the progress is not on the transcript");
+      } finally {
+        pool.query = original;
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
+      }
+      return `media ${mediaId}: page, progress and reads ok (rolled back)`;
     },
   },
   {

@@ -68,6 +68,7 @@ const DOORS = [
   ["its stream", "get", "/api/media/7/stream"],
   ["its download", "get", "/api/media/7/download"],
   ["its audio extract", "get", "/api/media/7/download/audio"],
+  ["a scanned page of it", "get", "/api/transcripts/7/pages/1"],
   ["a note about it", "post", "/api/notes", { title: "הערה", body: "<p>x</p>", mediaId: 7 }],
   ["a bookmark in it", "post", "/api/bookmarks", { mediaId: 7, timestampSeconds: 5 }],
   ["a like", "post", "/api/likes", { mediaId: 7 }],
