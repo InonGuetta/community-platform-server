@@ -41,6 +41,16 @@ export const saveProgress = (/** @type {number} */ mediaId, /** @type {string} *
     [mediaId, model, pages, done]
   );
 
+/**
+ * The scan has replaced the book's text: an edited copy of the old one — a
+ * "תיקון עברית" of the broken layer — is not the book's text any more, and
+ * whatever prefers it to the chunks (hebrew.js, the "has a transcript" flag)
+ * would go on reading the old words.
+ * @param {number} mediaId
+ */
+export const forgetEditedText = (mediaId) =>
+  pool.query("UPDATE transcripts SET edited_text = NULL, updated_at = NOW() WHERE media_id = $1", [mediaId]);
+
 /** The pages this model has already read. @param {number} mediaId @param {string} model */
 export const pagesReadBy = async (mediaId, model) => {
   const { rows } = await pool.query(

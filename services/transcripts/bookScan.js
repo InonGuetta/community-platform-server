@@ -29,7 +29,7 @@ import { doubtfulLines, layerTextOf, parseNumberedLines, placeWords } from "../.
 import { openPdf } from "../../lib/pdfPages.js";
 import { embedChunksForMedia } from "../servicesEmbeddings.js";
 import { getMediaSource } from "../servicesMedia.js";
-import { KEPT_LAYER, bookPageTexts, pagesReadBy, savePage, saveProgress } from "./bookPages.js";
+import { KEPT_LAYER, bookPageTexts, forgetEditedText, pagesReadBy, savePage, saveProgress } from "./bookPages.js";
 import { saveTextChunks } from "./chunks.js";
 import { openai as baseOpenai } from "./gpt.js";
 import { queueLlmForMedia } from "./pipeline.js";
@@ -225,6 +225,7 @@ export const scanBook = async (mediaId) => {
   const { text, pageOffsets } = joinPagesWithOffsets(pages);
   const chunkCount = await saveTextChunks(mediaId, text, pageOffsets);
   if (chunkCount === 0) throw badRequest("No readable text in the file", ERROR_CODES.DOCUMENT_NO_TEXT);
+  await forgetEditedText(mediaId);
 
   // 'analyzing' promises a summary on its way, so the job that writes it is
   // queued straight after — and if it cannot be, the row says so rather than
