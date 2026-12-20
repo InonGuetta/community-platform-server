@@ -16,6 +16,8 @@ import { assertWithinAiBudget } from "../servicesAiUsage.js";
 import { fixHebrewTranscript } from "./hebrew.js";
 import { generateKeyPointHeadings } from "./headings.js";
 import { assertCanScanBook } from "./bookPages.js";
+import { AI_ACTION_STALE_MINUTES } from "./claims.js";
+import { isSummaryLive } from "./pipeline.js";
 
 // Each action: the prefix of its three columns (migration 039), the name of its
 // job on the LLM queue, the work, and the check that can refuse it at once —
@@ -59,17 +61,22 @@ export const AI_ACTIONS = Object.freeze({
     // Loaded when it runs, in the worker: it brings a PDF engine and a canvas,
     // which the API process — it only queues — has no use for.
     run: async (mediaId) => (await import("./bookScan.js")).scanBook(mediaId),
-    precheck: assertCanScanBook,
+    precheck: async (mediaId) => {
+      await assertCanScanBook(mediaId);
+      // A summary being written now reads the chunks the scan is about to
+      // replace — and the scan's own summary would be swallowed by that live
+      // job's id (queueLlmForMedia). The reverse is refused in triggerPipeline.
+      const live = await withTimeout(isSummaryLive(mediaId), QUEUE_ADD_TIMEOUT_MS, "queue lookup timed out").catch((err) => {
+        logger.error(`[BE:svc] bookScan precheck mediaId=${mediaId} — could not ask the queue: ${err.message}`);
+        throw new AppError("The processing queue is unavailable. Try again shortly.", 503);
+      });
+      if (live) throw conflict("A summary of this book is being written", ERROR_CODES.ALREADY_QUEUED);
+    },
   },
 });
 
-// A claim older than this is treated as abandoned: the worker that took it
-// died, or Redis lost the job, and nothing will ever move the row. Without a
-// limit the button would be refused with "already running" forever. Longer
-// than the slowest real run — a multi-hour lecture's Hebrew correction is a
-// few minutes — by a wide margin.
-// A book scan can be longer, and renews its claim with every page it reads.
-export const AI_ACTION_STALE_MINUTES = 30;
+// When a claim is abandoned: claims.js.
+export { AI_ACTION_STALE_MINUTES };
 
 // How long to wait for Redis to accept the job. With Redis down, Bull does not
 // fail an add() — it waits for a connection that is not coming, and the request

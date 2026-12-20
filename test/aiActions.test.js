@@ -8,6 +8,7 @@ import { llmQueue } from "../queue/llmQueue.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
 import { requestAiAction, runAiAction, AI_ACTIONS, AI_ACTION_STALE_MINUTES } from "../services/transcripts/aiActions.js";
 import { badRequest } from "../lib/AppError.js";
+import { triggerPipeline } from "../services/transcripts/pipeline.js";
 
 // "תיקון עברית" and "כותרות משנה" as queued work (PRD PIPE-5): the request
 // claims and queues, the worker runs and records. Redis is replaced by a stub
@@ -144,4 +145,72 @@ test("the LLM worker has a processor for every action's job name", async () => {
   assert.match(source, /llmQueue\.process\(action\.jobName,/);
   assert.match(source, /runAiAction\(mediaId,/);
   assert.deepEqual(Object.values(AI_ACTIONS).map((a) => a.jobName).sort(), ["book-scan", "hebrew-fix", "key-point-headings"]);
+});
+
+// ── A book scan and a summary never run on one book at once (PRD PIPE-14) ──
+// The scan replaces the chunks a summary reads, and queues its own summary under
+// the fixed job id — which a summary already live would swallow, leaving the
+// scanned text never summarised. Each refuses while the other runs.
+
+const originalGetJob = llmQueue.getJob.bind(llmQueue);
+const withSummaryJob = async (state, fn) => {
+  llmQueue.getJob = async () => (state ? { getState: async () => state } : null);
+  try {
+    return await fn();
+  } finally {
+    llmQueue.getJob = originalGetJob;
+  }
+};
+const pdfBook = () =>
+  stubPoolQuery(pool, (text) => {
+    if (/FROM media_items/.test(text)) return { rows: [{ id: 9, media_type: "text", s3_key: "local/a.pdf" }] };
+    if (/SET book_scan_status = 'queued'/.test(text)) return { rows: [{ media_id: 9, book_scan_status: "queued" }] };
+    return { rows: [] };
+  });
+
+test("a scan is refused while a summary of the book is queued or being written", async () => {
+  for (const state of ["waiting", "active", "delayed"]) {
+    const stub = pdfBook();
+    let queued = false;
+    try {
+      const err = await withSummaryJob(state, () => withQueue(async () => { queued = true; }, () => requestAiAction(9, "bookScan"))).catch((e) => e);
+      assert.equal(err.code, "ALREADY_QUEUED", state);
+      assert.equal(queued, false);
+      assert.ok(!stub.calls.some((c) => /book_scan_status = 'queued'/.test(c.text)), "nothing claimed");
+    } finally {
+      stub.restore();
+    }
+  }
+});
+
+test("a scan goes ahead when the book's last summary has finished", async () => {
+  for (const state of [null, "completed", "failed"]) {
+    const stub = pdfBook();
+    const added = [];
+    try {
+      await withSummaryJob(state, () => withQueue(async (...args) => { added.push(args[0]); return { id: 1 }; }, () => requestAiAction(9, "bookScan")));
+      assert.deepEqual(added, ["book-scan"], String(state));
+    } finally {
+      stub.restore();
+    }
+  }
+});
+
+test("a summary is refused while the book is being scanned, and nothing is reset", async () => {
+  const stub = stubPoolQuery(pool, (text) => {
+    if (/FROM media_items/.test(text)) return { rows: [{ id: 9, media_type: "text", s3_key: "local/a.pdf" }] };
+    if (/book_scan_status IN/.test(text)) return { rows: [{ "?column?": 1 }] };
+    return { rows: [] };
+  });
+  let queued = false;
+  try {
+    const err = await withSummaryJob(null, () => withQueue(async () => { queued = true; }, () => triggerPipeline(9))).catch((e) => e);
+    assert.equal(err.code, "ALREADY_QUEUED");
+    assert.equal(queued, false);
+    const check = stub.calls.find((c) => /book_scan_status IN/.test(c.text));
+    assert.match(check.text, new RegExp(`INTERVAL '${AI_ACTION_STALE_MINUTES} minutes'`), "a scan abandoned long ago does not block it");
+    assert.ok(!stub.calls.some((c) => /status ?= ?'pending'/.test(c.text)), "the row is not set back to pending");
+  } finally {
+    stub.restore();
+  }
 });

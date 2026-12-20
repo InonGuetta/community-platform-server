@@ -13,6 +13,7 @@ import { withExclusive } from "../../lib/inFlight.js";
 import { withTimeout } from "../../lib/timeout.js";
 import { notFound, badRequest, conflict, ERROR_CODES } from "../../lib/AppError.js";
 import { assertWithinAiBudget } from "../servicesAiUsage.js";
+import { claimHeldSql } from "./claims.js";
 import { markPending } from "./status.js";
 
 // A fixed job id per media item, the same in both queues — see the comment in
@@ -35,6 +36,16 @@ export const queueLlmForMedia = async (mediaId) => {
     await existing.remove();
   }
   return llmQueue.add({ mediaId }, { jobId });
+};
+
+/**
+ * Is a summary of this item queued or being written? Asked before a book scan,
+ * which replaces the chunks that job reads (aiActions.js).
+ * @param {number} mediaId
+ */
+export const isSummaryLive = async (mediaId) => {
+  const job = await llmQueue.getJob(mediaJobId(mediaId));
+  return Boolean(job) && LIVE_STATES.includes(await job.getState());
 };
 
 export const triggerPipeline = async (mediaId) => {
@@ -66,6 +77,20 @@ export const triggerPipeline = async (mediaId) => {
       "Cannot summarise a file of this type. Supported: PDF, DOCX, TXT.",
       ERROR_CODES.UNSUPPORTED_TEXT_FORMAT
     );
+  }
+
+  // A book being scanned (PRD PIPE-14) is about to have its chunks replaced and
+  // a summary of the new text queued by the scan itself. A summary started now
+  // would read the old text, and its live job would swallow the scan's.
+  if (isText) {
+    const scanning = await pool.query(
+      `SELECT 1 FROM transcripts WHERE media_id = $1 AND ${claimHeldSql("book_scan")}`,
+      [mediaId]
+    );
+    if (scanning.rows.length > 0) {
+      logger.debug(`[BE:svc] triggerPipeline mediaId=${mediaId} ✗ the book is being scanned`);
+      throw conflict("The book is being scanned; its summary follows the scan", ERROR_CODES.ALREADY_QUEUED);
+    }
   }
 
   // The monthly cap (PRD NFR-3): no NEW transcription or summary once this
