@@ -29,7 +29,7 @@ import { doubtfulLines, layerTextOf, parseNumberedLines, placeWords } from "../.
 import { openPdf } from "../../lib/pdfPages.js";
 import { embedChunksForMedia } from "../servicesEmbeddings.js";
 import { getMediaSource } from "../servicesMedia.js";
-import { bookPageTexts, pagesReadBy, savePage, saveProgress } from "./bookPages.js";
+import { KEPT_LAYER, bookPageTexts, pagesReadBy, savePage, saveProgress } from "./bookPages.js";
 import { saveTextChunks } from "./chunks.js";
 import { openai as baseOpenai } from "./gpt.js";
 import { queueLlmForMedia } from "./pipeline.js";
@@ -133,6 +133,27 @@ export const scanPage = async (page, { ask = true } = {}) => {
   };
 };
 
+/**
+ * One page, read by the model — or, when the model will not read it, the PDF's
+ * own text, placed on the print and stored under KEPT_LAYER rather than the
+ * model's name (bookPages.js): then the page is not counted as read, and the
+ * next scan asks for it again instead of keeping the broken text for good.
+ *
+ * @param {import("../../lib/pdfPages.js").PageImage} page
+ * @param {string} model
+ * @param {() => boolean} mayKeepLayer  asked on a refusal: false once so many
+ *   pages were refused that it is not the pages' fault, and the scan stops
+ * @returns {Promise<{ scanned: ScannedPage, readBy: string, refusal?: string }>}
+ */
+export const readPage = async (page, model, mayKeepLayer) => {
+  try {
+    return { scanned: await scanPage(page), readBy: model };
+  } catch (err) {
+    if (!isAboutThePage(err) || !mayKeepLayer()) throw err;
+    return { scanned: await scanPage(page, { ask: false }), readBy: KEPT_LAYER, refusal: err.message };
+  }
+};
+
 // ── The book ────────────────────────────────────────────────────────────────
 
 /**
@@ -164,21 +185,13 @@ const scanMissingPages = async (mediaId, model) => {
     /** @type {{ error: unknown } | null} */
     let failed = null;
     let refused = 0;
-    const read = async (/** @type {number} */ number) => {
-      const page = await pdf.page(number);
-      try {
-        return await scanPage(page);
-      } catch (err) {
-        refused += 1;
-        if (!isAboutThePage(err) || refused > Math.max(3, MAX_REFUSED * total)) throw err;
-        logger.warn(`[BE:svc] scanBook mediaId=${mediaId} page ${number} — kept the PDF's own text: ${err.message}`);
-        return scanPage(page, { ask: false });
-      }
-    };
+    const mayKeepLayer = () => ++refused <= Math.max(3, MAX_REFUSED * total);
     const reader = async () => {
       for (let number = missing.shift(); number !== undefined && !failed; number = missing.shift()) {
         try {
-          await savePage(mediaId, number, model, await read(number));
+          const { scanned, readBy, refusal } = await readPage(await pdf.page(number), model, mayKeepLayer);
+          if (refusal) logger.warn(`[BE:svc] scanBook mediaId=${mediaId} page ${number} — kept the PDF's own text: ${refusal}`);
+          await savePage(mediaId, number, readBy, scanned);
           done += 1;
           await saveProgress(mediaId, model, total, done);
         } catch (error) {
@@ -188,8 +201,11 @@ const scanMissingPages = async (mediaId, model) => {
     };
     await Promise.all(Array.from({ length: PAGES_AT_ONCE }, reader));
     if (failed) throw /** @type {{ error: unknown }} */ (failed).error;
-    // The readers' own reports may have landed out of order.
-    await saveProgress(mediaId, model, total, total);
+    // The readers' own reports may have landed out of order. A page that kept
+    // the PDF's text is not counted read: a finished scan with fewer pages read
+    // than the book has is one the next press goes on with (assertCanScanBook),
+    // and the page says so.
+    await saveProgress(mediaId, model, total, total - refused);
   } finally {
     await pdf.close();
   }

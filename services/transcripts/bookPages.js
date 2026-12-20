@@ -16,6 +16,11 @@ import { createTranscriptRow } from "./status.js";
  * @typedef {{ width: number, height: number, lines: ScannedLine[] }} ScannedPage
  */
 
+// Who "read" a page the model would not: the PDF's own text was kept there.
+// Never a model's name, so pagesReadBy leaves the page out and the next scan
+// asks for it again.
+export const KEPT_LAYER = "pdf-layer";
+
 export const savePage = (/** @type {number} */ mediaId, /** @type {number} */ number, /** @type {string} */ model, /** @type {ScannedPage} */ page) =>
   pool.query(
     `INSERT INTO book_pages (media_id, page_number, model, width, height, lines)
@@ -64,6 +69,14 @@ export const bookPageTexts = async (mediaId) => {
 export const isScanOutdated = ({ book_scan_model: model }) => Boolean(model) && model !== textModel("book_scan");
 
 /**
+ * Did the last scan end with pages the model would not read, which kept the
+ * PDF's own text (KEPT_LAYER)? Then it is not finished: the next press reads
+ * those pages, and only those.
+ * @param {{ book_scan_pages?: number | null, book_scan_done?: number | null }} transcript
+ */
+export const hasPagesLeft = ({ book_scan_pages: pages, book_scan_done: done }) => (done ?? 0) < (pages ?? 0);
+
+/**
  * May this be scanned at all? Asked before anything is claimed or queued.
  * @param {number} mediaId
  */
@@ -73,9 +86,16 @@ export const assertCanScanBook = async (mediaId) => {
   if (media.media_type !== "text" || extensionOf(media.s3_key) !== "pdf") {
     throw badRequest("Only a PDF book can be scanned", ERROR_CODES.SCAN_PDF_ONLY);
   }
-  // Finished, by the model that would read it now: the same again, paid twice.
-  const { rows } = await pool.query("SELECT book_scan_status, book_scan_model FROM transcripts WHERE media_id = $1", [mediaId]);
-  if (rows[0]?.book_scan_status === "done" && !isScanOutdated(rows[0])) throw conflict("This book has already been scanned", ERROR_CODES.BOOK_ALREADY_SCANNED);
+  // Finished, every page, by the model that would read it now: the same again,
+  // paid twice.
+  const { rows } = await pool.query(
+    "SELECT book_scan_status, book_scan_model, book_scan_pages, book_scan_done FROM transcripts WHERE media_id = $1",
+    [mediaId]
+  );
+  const scan = rows[0];
+  if (scan?.book_scan_status === "done" && !isScanOutdated(scan) && !hasPagesLeft(scan)) {
+    throw conflict("This book has already been scanned", ERROR_CODES.BOOK_ALREADY_SCANNED);
+  }
   // A book nobody asked a summary of has no row to hold the scan's state.
   await createTranscriptRow(mediaId);
 };

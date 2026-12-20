@@ -8,8 +8,8 @@ import { textModel } from "../lib/aiModels.js";
 import { UNRESTRICTED } from "../lib/permissions.js";
 import { llmQueue } from "../queue/llmQueue.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
-import { scanPage } from "../services/transcripts/bookScan.js";
-import { assertCanScanBook, bookPageTexts, getBookPage, isScanOutdated } from "../services/transcripts/bookPages.js";
+import { readPage, scanPage } from "../services/transcripts/bookScan.js";
+import { KEPT_LAYER, assertCanScanBook, bookPageTexts, getBookPage, isScanOutdated } from "../services/transcripts/bookPages.js";
 import { saveTextChunks } from "../services/transcripts/chunks.js";
 
 // "סריקת הספר" (PRD PIPE-14): one page read by the model and laid over its print,
@@ -120,6 +120,41 @@ test("ask: false lays the PDF's own text over the print, for nothing", async () 
   });
 });
 
+// A page the model will not read keeps the PDF's own text — but not under the
+// model's name, or the scan counts it read and the page keeps the broken text
+// for good: BOOK_ALREADY_SCANNED refuses every later press.
+const refusedWith = (status) => Object.assign(new Error("refused"), { status });
+
+test("a page the model refuses keeps the PDF's text, marked to be read again", async () => {
+  await withModel([refusedWith(400)], async (asked) => {
+    const { scanned, readBy, refusal } = await readPage(drawnPage(), "the-model", () => true);
+    assert.equal(asked.length, 1);
+    assert.equal(readBy, KEPT_LAYER);
+    assert.notEqual(KEPT_LAYER, textModel("book_scan"), "never counted as read by the model");
+    assert.equal(refusal, "refused");
+    assert.deepEqual(textOf(scanned), LAYER);
+  });
+});
+
+test("a page the model reads is stored under the model's name", async () => {
+  await withModel([numbered(PRINT)], async () => {
+    const { readBy, refusal } = await readPage(drawnPage(), "the-model", () => assert.fail("nothing was refused"));
+    assert.equal(readBy, "the-model");
+    assert.equal(refusal, undefined);
+  });
+});
+
+test("too many refusals, or a failure that is not the page's, stops the scan", async () => {
+  await withModel([refusedWith(400)], async () => {
+    assert.equal((await readPage(drawnPage(), "the-model", () => false).catch((e) => e)).status, 400);
+  });
+  let asked = false;
+  await withModel([refusedWith(500)], async () => {
+    assert.equal((await readPage(drawnPage(), "the-model", () => { asked = true; return true; }).catch((e) => e)).status, 500);
+  });
+  assert.equal(asked, false, "a server error is not counted against the pages");
+});
+
 // ── Who may ask, and for what ───────────────────────────────────────────────
 
 const withBook = async ({ media = { media_type: "text", s3_key: "local/a.pdf" }, scan } = {}, fn) => {
@@ -150,7 +185,16 @@ test("a finished book is scanned again only for another model", async () => {
   const model = textModel("book_scan");
   await withBook({ scan: { book_scan_status: "done", book_scan_model: model } }, async () =>
     assert.equal(await refusal(() => assertCanScanBook(7)), "BOOK_ALREADY_SCANNED"));
-  for (const scan of [undefined, { book_scan_status: "error", book_scan_model: model }, { book_scan_status: "done", book_scan_model: "older" }]) {
+  // Done with every page read — refused, even when the counts are there.
+  await withBook({ scan: { book_scan_status: "done", book_scan_model: model, book_scan_pages: 547, book_scan_done: 547 } }, async () =>
+    assert.equal(await refusal(() => assertCanScanBook(7)), "BOOK_ALREADY_SCANNED"));
+  for (const scan of [
+    undefined,
+    { book_scan_status: "error", book_scan_model: model },
+    { book_scan_status: "done", book_scan_model: "older" },
+    // Twenty pages kept the PDF's text: the next press reads those.
+    { book_scan_status: "done", book_scan_model: model, book_scan_pages: 547, book_scan_done: 527 },
+  ]) {
     await withBook({ scan }, async (db) => {
       assert.equal(await refusal(() => assertCanScanBook(7)), null);
       assert.ok(db.calls.some((c) => /INSERT INTO transcripts .* NULL/.test(c.text)), "a book with no row gets one");
