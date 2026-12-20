@@ -1,5 +1,5 @@
 import "./setup.js";
-import { stubPoolQuery } from "./setup.js";
+import { stubPoolConnect, stubPoolQuery } from "./setup.js";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { pool } from "../db/pool.js";
@@ -10,6 +10,7 @@ import { llmQueue } from "../queue/llmQueue.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
 import { scanPage } from "../services/transcripts/bookScan.js";
 import { assertCanScanBook, bookPageTexts, getBookPage, isScanOutdated } from "../services/transcripts/bookPages.js";
+import { saveTextChunks } from "../services/transcripts/chunks.js";
 
 // "סריקת הספר" (PRD PIPE-14): one page read by the model and laid over its print,
 // and who may ask for it. The page is a drawn one — black words on white — and
@@ -178,6 +179,22 @@ test("a page is read by whoever may see the book; one not scanned is an ordinary
   assert.deepEqual(await read([stored]), stored);
   assert.deepEqual(await read([]), { lines: null });
   assert.deepEqual(await read([stored], { visible: false }), { code: "MEDIA_NOT_FOUND", asked: false });
+});
+
+// A scan whose pages hold no words — plates, pictures, a leaf nothing could be
+// read off — must not replace the book's text with nothing: the DELETE comes
+// first in writeChunks, so the check has to come before it.
+test("a scan that read no words leaves the book's chunks where they were", async () => {
+  const db = stubPoolQuery(pool, () => ({ rows: [] }));
+  const tx = stubPoolConnect(pool, () => ({ rows: [] }));
+  try {
+    for (const text of ["", "  \n\n  \n"]) assert.equal(await saveTextChunks(7, text, [0]), 0);
+    const sent = [...db.calls, ...tx.calls].map((c) => c.text);
+    assert.ok(!sent.some((sql) => /DELETE FROM transcript_chunks/.test(sql)), sent.join(" | "));
+  } finally {
+    tx.restore();
+    db.restore();
+  }
 });
 
 test("the book's text: a page's lines, in order, a line to a line", async () => {
