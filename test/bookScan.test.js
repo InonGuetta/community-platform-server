@@ -136,6 +136,14 @@ test("a page the model refuses keeps the PDF's text, marked to be read again", a
   });
 });
 
+test("an empty answer is a refusal of that page too", async () => {
+  await withModel(["   "], async () => {
+    const { readBy, refusal } = await readPage(drawnPage(), "the-model", () => true);
+    assert.equal(readBy, KEPT_LAYER);
+    assert.match(refusal, /no usable text/);
+  });
+});
+
 test("a page the model reads is stored under the model's name", async () => {
   await withModel([numbered(PRINT)], async () => {
     const { readBy, refusal } = await readPage(drawnPage(), "the-model", () => assert.fail("nothing was refused"));

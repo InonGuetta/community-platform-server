@@ -20,9 +20,9 @@
 import { logger } from "../../lib/logger.js";
 import { AppError, badRequest, notFound, ERROR_CODES, storedReason } from "../../lib/AppError.js";
 import { completionParams, textModel } from "../../lib/aiModels.js";
-import { completionText, meterOpenAI } from "../../lib/openaiClient.js";
+import { completionText, EmptyCompletionError, meterOpenAI } from "../../lib/openaiClient.js";
 import { readMediaBuffer } from "../../lib/storage.js";
-import { cleanExtractedText, joinPagesWithOffsets, stripRepeatedLines } from "../../lib/textExtract.js";
+import { textOfPages } from "../../lib/textExtract.js";
 import { textQuality } from "../../lib/textQuality.js";
 import { findBlots, findLines } from "../../lib/pageLayout.js";
 import { doubtfulLines, layerTextOf, parseNumberedLines, placeWords } from "../../lib/pageText.js";
@@ -83,7 +83,7 @@ const readLines = async ({ image, mime }, hints, doubtful = []) => {
 // The model will not read this page, and asking again will not change it: the
 // request was refused, or the answer came back empty.
 const isAboutThePage = (/** @type {any} */ err) =>
-  err?.status === undefined ? /no usable text|no choices/.test(err?.message ?? "") : [400, 413, 422].includes(err.status);
+  err instanceof EmptyCompletionError || [400, 413, 422].includes(err?.status);
 // The rest of the book does not wait on such a page: it keeps the PDF's own
 // text. More of them than this is not the pages' fault.
 const MAX_REFUSED = 0.05;
@@ -221,8 +221,7 @@ export const scanBook = async (mediaId) => {
   await scanMissingPages(mediaId, textModel("book_scan"));
 
   const read = await bookPageTexts(mediaId);
-  const pages = stripRepeatedLines(read).map(cleanExtractedText);
-  const { text, pageOffsets } = joinPagesWithOffsets(pages);
+  const { text, pageOffsets } = textOfPages(read);
   const chunkCount = await saveTextChunks(mediaId, text, pageOffsets);
   if (chunkCount === 0) throw badRequest("No readable text in the file", ERROR_CODES.DOCUMENT_NO_TEXT);
   await forgetEditedText(mediaId);
