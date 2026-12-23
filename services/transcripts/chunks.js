@@ -10,7 +10,7 @@ import { chunkTextByParagraph } from "../../lib/textChunks.js";
 import { canScopeSeeMediaId } from "../servicesVisibility.js";
 import { isScanOutdated } from "./bookPages.js";
 import { logger } from "../../lib/logger.js";
-import { notFound, ERROR_CODES } from "../../lib/AppError.js";
+import { badRequest, notFound, ERROR_CODES } from "../../lib/AppError.js";
 
 // Mirrored by TEXT_CHUNK_WORDS in lib/textChunks.js, which sizes document chunks
 // to match — see its header. Exported so test/textChunks.test.js can assert the
@@ -224,12 +224,11 @@ export const saveTextChunks = async (mediaId, text, pageOffsets = null) => {
     page_number: pageNumberFor(pageOffsets, chunk.char_start ?? 0),
   }));
   logger.debug(`[BE:svc] saveTextChunks mediaId=${mediaId} — ${text.length} chars → ${chunks.length} chunks`);
-  // Nothing to write is never written: writeChunks DELETES before it inserts,
-  // and a book scan that read no words would otherwise take away the text the
-  // search, the chat and the summary had, and every text bookmark's place with
-  // it — and only then be refused as DOCUMENT_NO_TEXT. The caller refuses; the
-  // old chunks stay.
-  if (chunks.length === 0) return 0;
+  // Nothing to write is refused, never written: writeChunks DELETES before it
+  // inserts, and a book scan that read no words would otherwise take away the
+  // text the search, the chat and the summary had, and every text bookmark's
+  // place with it. Refused here, so no caller can forget to: the old chunks stay.
+  if (chunks.length === 0) throw badRequest("No readable text in the file", ERROR_CODES.DOCUMENT_NO_TEXT);
   await writeChunks(mediaId, chunks);
   logger.debug(`[BE:svc] saveTextChunks mediaId=${mediaId} ✓ ${chunks.length} chunks written`);
   return chunks.length;

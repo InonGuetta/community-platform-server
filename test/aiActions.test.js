@@ -177,7 +177,7 @@ test("a scan is refused while a summary of the book is queued or being written",
       const err = await withSummaryJob(state, () => withQueue(async () => { queued = true; }, () => requestAiAction(9, "bookScan"))).catch((e) => e);
       assert.equal(err.code, "ALREADY_QUEUED", state);
       assert.equal(queued, false);
-      assert.ok(!stub.calls.some((c) => /book_scan_status = 'queued'/.test(c.text)), "nothing claimed");
+      assert.ok(!stub.calls.some((c) => /book_scan_status = 'queued'|INSERT/.test(c.text)), "nothing claimed, no row written");
     } finally {
       stub.restore();
     }
@@ -191,6 +191,9 @@ test("a scan goes ahead when the book's last summary has finished", async () => 
     try {
       await withSummaryJob(state, () => withQueue(async (...args) => { added.push(args[0]); return { id: 1 }; }, () => requestAiAction(9, "bookScan")));
       assert.deepEqual(added, ["book-scan"], String(state));
+      const sent = stub.calls.map((c) => c.text);
+      const row = sent.findIndex((sql) => /INSERT INTO transcripts .* NULL/.test(sql));
+      assert.ok(row >= 0 && row < sent.findIndex((sql) => /book_scan_status = 'queued'/.test(sql)), "a book with no row gets one, before the claim");
     } finally {
       stub.restore();
     }

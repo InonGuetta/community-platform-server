@@ -205,7 +205,7 @@ const scanMissingPages = async (mediaId, model) => {
     // the PDF's text is not counted read: a finished scan with fewer pages read
     // than the book has is one the next press goes on with (assertCanScanBook),
     // and the page says so.
-    await saveProgress(mediaId, model, total, total - refused);
+    await saveProgress(mediaId, model, total, (await pagesReadBy(mediaId, model)).size);
   } finally {
     await pdf.close();
   }
@@ -222,8 +222,8 @@ export const scanBook = async (mediaId) => {
 
   const read = await bookPageTexts(mediaId);
   const { text, pageOffsets } = textOfPages(read);
+  // Refuses a scan that read no words (DOCUMENT_NO_TEXT), keeping the old chunks.
   const chunkCount = await saveTextChunks(mediaId, text, pageOffsets);
-  if (chunkCount === 0) throw badRequest("No readable text in the file", ERROR_CODES.DOCUMENT_NO_TEXT);
   await forgetEditedText(mediaId);
 
   // 'analyzing' promises a summary on its way, so the job that writes it is

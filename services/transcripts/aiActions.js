@@ -18,6 +18,7 @@ import { generateKeyPointHeadings } from "./headings.js";
 import { assertCanScanBook } from "./bookPages.js";
 import { claimHeldSql } from "./claims.js";
 import { isSummaryLive } from "./pipeline.js";
+import { createTranscriptRow } from "./status.js";
 
 // Each action: the prefix of its three columns (migration 039), the name of its
 // job on the LLM queue, the work, and the check that can refuse it at once —
@@ -71,6 +72,9 @@ export const AI_ACTIONS = Object.freeze({
         throw queueUnavailable();
       });
       if (live) throw conflict("A summary of this book is being written", ERROR_CODES.ALREADY_QUEUED);
+      // Last, once nothing above refused: a book nobody asked a summary of has
+      // no row to hold the scan's state, and the claim needs one.
+      await createTranscriptRow(mediaId);
     },
   },
 });

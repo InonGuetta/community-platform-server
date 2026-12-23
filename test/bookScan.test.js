@@ -205,7 +205,7 @@ test("a finished book is scanned again only for another model", async () => {
   ]) {
     await withBook({ scan }, async (db) => {
       assert.equal(await refusal(() => assertCanScanBook(7)), null);
-      assert.ok(db.calls.some((c) => /INSERT INTO transcripts .* NULL/.test(c.text)), "a book with no row gets one");
+      assert.ok(!db.calls.some((c) => /INSERT/.test(c.text)), "only asks: the row is the precheck's last step");
     });
   }
   assert.equal(isScanOutdated({ book_scan_model: null }), false);
@@ -240,7 +240,7 @@ test("a scan that read no words leaves the book's chunks where they were", async
   const db = stubPoolQuery(pool, () => ({ rows: [] }));
   const tx = stubPoolConnect(pool, () => ({ rows: [] }));
   try {
-    for (const text of ["", "  \n\n  \n"]) assert.equal(await saveTextChunks(7, text, [0]), 0);
+    for (const text of ["", "  \n\n  \n"]) assert.equal(await refusal(() => saveTextChunks(7, text, [0])), "DOCUMENT_NO_TEXT");
     const sent = [...db.calls, ...tx.calls].map((c) => c.text);
     assert.ok(!sent.some((sql) => /DELETE FROM transcript_chunks/.test(sql)), sent.join(" | "));
   } finally {

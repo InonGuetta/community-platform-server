@@ -8,7 +8,6 @@ import { textModel } from "../../lib/aiModels.js";
 import { extensionOf } from "../../lib/mediaFormats.js";
 import { getMediaSource } from "../servicesMedia.js";
 import { assertScopeCanSeeMediaId } from "../servicesVisibility.js";
-import { createTranscriptRow } from "./status.js";
 
 /**
  * @typedef {{ y: number, h: number, words: [string, number, number][] }} ScannedLine
@@ -32,7 +31,7 @@ export const savePage = (/** @type {number} */ mediaId, /** @type {number} */ nu
   );
 
 // How far the scan is — and that it is alive: a claim is taken for abandoned
-// half an hour after `requested_at` (aiActions.js), and a long book is longer.
+// half an hour after `requested_at` (claims.js), and a long book is longer.
 export const saveProgress = (/** @type {number} */ mediaId, /** @type {string} */ model, /** @type {number} */ pages, /** @type {number} */ done) =>
   pool.query(
     `UPDATE transcripts
@@ -84,7 +83,7 @@ export const isScanOutdated = ({ book_scan_model: model }) => Boolean(model) && 
  * those pages, and only those.
  * @param {{ book_scan_pages?: number | null, book_scan_done?: number | null }} transcript
  */
-export const hasPagesLeft = ({ book_scan_pages: pages, book_scan_done: done }) => (done ?? 0) < (pages ?? 0);
+const hasPagesLeft = ({ book_scan_pages: pages, book_scan_done: done }) => (done ?? 0) < (pages ?? 0);
 
 /**
  * May this be scanned at all? Asked before anything is claimed or queued.
@@ -106,8 +105,6 @@ export const assertCanScanBook = async (mediaId) => {
   if (scan?.book_scan_status === "done" && !isScanOutdated(scan) && !hasPagesLeft(scan)) {
     throw conflict("This book has already been scanned", ERROR_CODES.BOOK_ALREADY_SCANNED);
   }
-  // A book nobody asked a summary of has no row to hold the scan's state.
-  await createTranscriptRow(mediaId);
 };
 
 /**
