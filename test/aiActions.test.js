@@ -6,7 +6,8 @@ import { pool } from "../db/pool.js";
 import { stubPoolQuery } from "./setup.js";
 import { llmQueue } from "../queue/llmQueue.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
-import { requestAiAction, runAiAction, AI_ACTIONS, AI_ACTION_STALE_MINUTES } from "../services/transcripts/aiActions.js";
+import { requestAiAction, runAiAction, AI_ACTIONS } from "../services/transcripts/aiActions.js";
+import { AI_ACTION_STALE_MINUTES } from "../services/transcripts/claims.js";
 import { badRequest } from "../lib/AppError.js";
 import { triggerPipeline } from "../services/transcripts/pipeline.js";
 
@@ -45,7 +46,7 @@ test("a request claims the action and queues one job, by name", async () => {
     assert.equal(row.hebrew_fix_status, "queued");
     assert.deepEqual(added, [["hebrew-fix", { mediaId: 9 }, { attempts: 1 }]]);
     const claim = stub.calls.find((c) => /SET hebrew_fix_status = 'queued'/.test(c.text));
-    assert.match(claim.text, /hebrew_fix_status NOT IN \('queued', 'running'\)/, "not while queued or running");
+    assert.match(claim.text, /hebrew_fix_status IN \('queued', 'running'\).* IS NOT TRUE/s, "not while queued or running");
     assert.match(claim.text, new RegExp(`INTERVAL '${AI_ACTION_STALE_MINUTES} minutes'`), "unless the claim is stale");
   } finally {
     stub.restore();

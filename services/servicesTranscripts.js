@@ -57,7 +57,8 @@ export { getBookPage } from "./transcripts/bookPages.js";
 
 // The three above, as queued work with a status (PIPE-5): the request claims and
 // queues, the LLM worker runs.
-export { requestAiAction, runAiAction, AI_ACTIONS, AI_ACTION_STALE_MINUTES } from "./transcripts/aiActions.js";
+export { requestAiAction, runAiAction, AI_ACTIONS } from "./transcripts/aiActions.js";
+export { AI_ACTION_STALE_MINUTES } from "./transcripts/claims.js";
 
 export { triggerPipeline, reconcileMissingTranscripts, queueLlmForMedia } from "./transcripts/pipeline.js";
 

@@ -16,7 +16,7 @@ import { assertWithinAiBudget } from "../servicesAiUsage.js";
 import { fixHebrewTranscript } from "./hebrew.js";
 import { generateKeyPointHeadings } from "./headings.js";
 import { assertCanScanBook } from "./bookPages.js";
-import { AI_ACTION_STALE_MINUTES } from "./claims.js";
+import { claimHeldSql } from "./claims.js";
 import { isSummaryLive } from "./pipeline.js";
 
 // Each action: the prefix of its three columns (migration 039), the name of its
@@ -66,23 +66,21 @@ export const AI_ACTIONS = Object.freeze({
       // A summary being written now reads the chunks the scan is about to
       // replace — and the scan's own summary would be swallowed by that live
       // job's id (queueLlmForMedia). The reverse is refused in triggerPipeline.
-      const live = await withTimeout(isSummaryLive(mediaId), QUEUE_ADD_TIMEOUT_MS, "queue lookup timed out").catch((err) => {
+      const live = await withTimeout(isSummaryLive(mediaId), QUEUE_TIMEOUT_MS, "queue lookup timed out").catch((err) => {
         logger.error(`[BE:svc] bookScan precheck mediaId=${mediaId} — could not ask the queue: ${err.message}`);
-        throw new AppError("The processing queue is unavailable. Try again shortly.", 503);
+        throw queueUnavailable();
       });
       if (live) throw conflict("A summary of this book is being written", ERROR_CODES.ALREADY_QUEUED);
     },
   },
 });
 
-// When a claim is abandoned: claims.js.
-export { AI_ACTION_STALE_MINUTES };
-
-// How long to wait for Redis to accept the job. With Redis down, Bull does not
-// fail an add() — it waits for a connection that is not coming, and the request
-// hangs until the browser gives up (seen in practice on 2026-11-01). Five
-// seconds is far longer than a healthy add takes.
-const QUEUE_ADD_TIMEOUT_MS = 5000;
+// How long to wait for Redis to accept a job, or to answer about one. With Redis
+// down, Bull does not fail an add() — it waits for a connection that is not
+// coming, and the request hangs until the browser gives up (seen in practice on
+// 2026-11-01). Five seconds is far longer than a healthy add takes.
+const QUEUE_TIMEOUT_MS = 5000;
+const queueUnavailable = () => new AppError("The processing queue is unavailable. Try again shortly.", 503);
 
 /**
  * Claim an action and put it on the LLM queue. Returns the transcript row as
@@ -106,10 +104,7 @@ export const requestAiAction = async (mediaId, name) => {
   const claimed = await pool.query(
     `UPDATE transcripts
      SET ${c}_status = 'queued', ${c}_error = NULL, ${c}_requested_at = NOW()
-     WHERE media_id = $1
-       AND (${c}_status IS NULL
-            OR ${c}_status NOT IN ('queued', 'running')
-            OR ${c}_requested_at < NOW() - INTERVAL '${AI_ACTION_STALE_MINUTES} minutes')
+     WHERE media_id = $1 AND ${claimHeldSql(c)} IS NOT TRUE
      RETURNING *`,
     [mediaId]
   );
@@ -123,15 +118,15 @@ export const requestAiAction = async (mediaId, name) => {
     // user sees the failure and decides.
     await withTimeout(
       llmQueue.add(action.jobName, { mediaId }, { attempts: 1 }),
-      QUEUE_ADD_TIMEOUT_MS,
-      `queue add timed out after ${QUEUE_ADD_TIMEOUT_MS}ms`
+      QUEUE_TIMEOUT_MS,
+      `queue add timed out after ${QUEUE_TIMEOUT_MS}ms`
     );
   } catch (err) {
     // Release the claim, or the button would say "already running" about work
     // that was never queued.
     await pool.query(`UPDATE transcripts SET ${c}_status = NULL WHERE media_id = $1`, [mediaId]).catch(() => {});
     logger.error(`[BE:svc] requestAiAction ${name} mediaId=${mediaId} — could not queue: ${err.message}`);
-    throw new AppError("The processing queue is unavailable. Try again shortly.", 503);
+    throw queueUnavailable();
   }
 
   logger.info(`[BE:svc] requestAiAction ${name} mediaId=${mediaId} ✓ queued`);

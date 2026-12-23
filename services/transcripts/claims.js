@@ -13,8 +13,10 @@
 export const AI_ACTION_STALE_MINUTES = 30;
 
 /**
- * SQL that is true while the action's claim holds, for a transcripts row.
- * @param {"hebrew_fix" | "headings" | "book_scan"} column
+ * SQL that is true while the action's claim holds, for a transcripts row — and
+ * NULL, not false, for an action never asked for (status NULL): a claim asks
+ * `IS NOT TRUE`.
+ * @param {string} column  an action's column prefix (aiActions.js → AI_ACTIONS)
  */
 export const claimHeldSql = (column) =>
   `(${column}_status IN ('queued', 'running') AND ${column}_requested_at >= NOW() - INTERVAL '${AI_ACTION_STALE_MINUTES} minutes')`;
