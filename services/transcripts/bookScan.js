@@ -89,23 +89,46 @@ const isAboutThePage = (/** @type {any} */ err) =>
 const MAX_REFUSED = 0.05;
 
 /**
- * One page, read.
+ * @typedef {object} LaidPage
+ * @property {number} width
+ * @property {number} height
+ * @property {import("../../lib/pageLayout.js").Line[]} lines
+ * @property {string[]} hints  the PDF's own words for each line
+ * @property {{ image: Buffer, mime: string } | null} picture  numbered; null with no lines
+ */
+
+/**
+ * What of a page its reading needs, and nothing more: the page's pixels and its
+ * canvas are some 30 MB, and PAGES_AT_ONCE pages wait on the model at a time.
  * @param {import("../../lib/pdfPages.js").PageImage} page
+ * @returns {Promise<LaidPage>}
+ */
+export const layOut = async (page) => {
+  const lines = findLines(findBlots(page.rgba, page.width, page.height));
+  return {
+    width: page.width,
+    height: page.height,
+    lines,
+    hints: layerTextOf(lines, page.layer),
+    picture: lines.length > 0 ? await page.numbered(lines) : null,
+  };
+};
+
+/**
+ * One page, read.
+ * @param {LaidPage} page
  * @param {{ ask?: boolean }} [options]  ask: false — the PDF's own text, placed
  *   on the print, and nothing sent to the model
  * @returns {Promise<ScannedPage>}
  */
-export const scanPage = async (page, { ask = true } = {}) => {
-  const lines = findLines(findBlots(page.rgba, page.width, page.height));
-  const size = { width: page.width, height: page.height };
+export const scanPage = async ({ width, height, lines, hints, picture }, { ask = true } = {}) => {
+  const size = { width, height };
   // A blank leaf, or a picture: nothing to pay for.
-  if (lines.length === 0) return { ...size, lines: [] };
+  if (!picture) return { ...size, lines: [] };
 
-  const hints = layerTextOf(lines, page.layer);
   /** @type {(string | null)[]} */
   let texts = hints;
   if (ask) {
-    const picture = await page.numbered(lines);
     const answered = (/** @type {(string | null)[]} */ some) => some.filter(Boolean).length;
     texts = await readLines(picture, hints);
     const doubtful = doubtfulLines(texts, hints);
@@ -139,7 +162,7 @@ export const scanPage = async (page, { ask = true } = {}) => {
  * model's name (bookPages.js): then the page is not counted as read, and the
  * next scan asks for it again instead of keeping the broken text for good.
  *
- * @param {import("../../lib/pdfPages.js").PageImage} page
+ * @param {LaidPage} page
  * @param {string} model
  * @param {() => boolean} mayKeepLayer  asked on a refusal: false once so many
  *   pages were refused that it is not the pages' fault, and the scan stops
@@ -189,7 +212,7 @@ const scanMissingPages = async (mediaId, model) => {
     const reader = async () => {
       for (let number = missing.shift(); number !== undefined && !failed; number = missing.shift()) {
         try {
-          const { scanned, readBy, refusal } = await readPage(await pdf.page(number), model, mayKeepLayer);
+          const { scanned, readBy, refusal } = await readPage(await layOut(await pdf.page(number)), model, mayKeepLayer);
           if (refusal) logger.warn(`[BE:svc] scanBook mediaId=${mediaId} page ${number} — kept the PDF's own text: ${refusal}`);
           await savePage(mediaId, number, readBy, scanned);
           done += 1;

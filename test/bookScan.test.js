@@ -8,7 +8,7 @@ import { textModel } from "../lib/aiModels.js";
 import { UNRESTRICTED } from "../lib/permissions.js";
 import { llmQueue } from "../queue/llmQueue.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
-import { readPage, scanPage } from "../services/transcripts/bookScan.js";
+import { layOut, readPage, scanPage } from "../services/transcripts/bookScan.js";
 import { KEPT_LAYER, assertCanScanBook, bookPageTexts, getBookPage, isScanOutdated } from "../services/transcripts/bookPages.js";
 import { saveTextChunks } from "../services/transcripts/chunks.js";
 
@@ -49,6 +49,8 @@ const drawnPage = ({ blank = false } = {}) => {
   return { rgba, width: WIDTH, height: HEIGHT, layer, pictures, numbered: async (lines) => { pictures.push(lines.length); return { image: Buffer.from("png"), mime: "image/png" }; } };
 };
 
+// What the reader keeps of a page while the model reads it.
+const laid = (options) => layOut(drawnPage(options));
 const numbered = (lines) => lines.map((text, i) => `${i + 1}|${text}`).join("\n");
 const withModel = async (answers, fn) => {
   const original = openai.chat.completions.create;
@@ -73,7 +75,7 @@ const textOf = (page) => page.lines.map((l) => l.words.map(([w]) => w).join(" ")
 test("a page: the numbered picture and the old text are sent, the answer is laid over the print", async () => {
   await withModel([numbered(PRINT)], async (asked) => {
     const source = drawnPage();
-    const page = await scanPage(source);
+    const page = await scanPage(await layOut(source));
     assert.deepEqual(source.pictures, [6], "every line numbered on the picture");
     assert.equal(asked.length, 1);
     assert.equal(asked[0].model, textModel("book_scan"));
@@ -93,14 +95,14 @@ test("a page: the numbered picture and the old text are sent, the answer is laid
 
 test("a page with nothing printed on it is not paid for", async () => {
   await withModel([], async (asked) => {
-    assert.deepEqual(await scanPage(drawnPage({ blank: true })), { width: WIDTH, height: HEIGHT, lines: [] });
+    assert.deepEqual(await scanPage(await laid({ blank: true })), { width: WIDTH, height: HEIGHT, lines: [] });
     assert.equal(asked.length, 0);
   });
 });
 
 test("an answer with lines missing is asked for again; a line still missing keeps the PDF's words", async () => {
   await withModel([numbered(PRINT.slice(0, 2)), numbered(PRINT.slice(0, 5))], async (asked) => {
-    const page = await scanPage(drawnPage());
+    const page = await scanPage(await laid());
     assert.equal(asked.length, 2);
     assert.deepEqual(textOf(page), [...PRINT.slice(0, 5), LAYER[5]]);
   });
@@ -109,13 +111,13 @@ test("an answer with lines missing is asked for again; a line still missing keep
 test("a verse recited from memory never replaces what is printed", async () => {
   const recited = ["אלהי השמים גבורתך מופלאה", ...PRINT.slice(1)];
   await withModel([numbered(recited), numbered(recited)], async () => {
-    assert.equal(textOf(await scanPage(drawnPage()))[0], LAYER[0]);
+    assert.equal(textOf(await scanPage(await laid()))[0], LAYER[0]);
   });
 });
 
 test("ask: false lays the PDF's own text over the print, for nothing", async () => {
   await withModel([], async (asked) => {
-    assert.deepEqual(textOf(await scanPage(drawnPage(), { ask: false })), LAYER);
+    assert.deepEqual(textOf(await scanPage(await laid(), { ask: false })), LAYER);
     assert.equal(asked.length, 0);
   });
 });
@@ -127,7 +129,7 @@ const refusedWith = (status) => Object.assign(new Error("refused"), { status });
 
 test("a page the model refuses keeps the PDF's text, marked to be read again", async () => {
   await withModel([refusedWith(400)], async (asked) => {
-    const { scanned, readBy, refusal } = await readPage(drawnPage(), "the-model", () => true);
+    const { scanned, readBy, refusal } = await readPage(await laid(), "the-model", () => true);
     assert.equal(asked.length, 1);
     assert.equal(readBy, KEPT_LAYER);
     assert.notEqual(KEPT_LAYER, textModel("book_scan"), "never counted as read by the model");
@@ -138,7 +140,7 @@ test("a page the model refuses keeps the PDF's text, marked to be read again", a
 
 test("an empty answer is a refusal of that page too", async () => {
   await withModel(["   "], async () => {
-    const { readBy, refusal } = await readPage(drawnPage(), "the-model", () => true);
+    const { readBy, refusal } = await readPage(await laid(), "the-model", () => true);
     assert.equal(readBy, KEPT_LAYER);
     assert.match(refusal, /no usable text/);
   });
@@ -146,7 +148,7 @@ test("an empty answer is a refusal of that page too", async () => {
 
 test("a page the model reads is stored under the model's name", async () => {
   await withModel([numbered(PRINT)], async () => {
-    const { readBy, refusal } = await readPage(drawnPage(), "the-model", () => assert.fail("nothing was refused"));
+    const { readBy, refusal } = await readPage(await laid(), "the-model", () => assert.fail("nothing was refused"));
     assert.equal(readBy, "the-model");
     assert.equal(refusal, undefined);
   });
@@ -154,11 +156,11 @@ test("a page the model reads is stored under the model's name", async () => {
 
 test("too many refusals, or a failure that is not the page's, stops the scan", async () => {
   await withModel([refusedWith(400)], async () => {
-    assert.equal((await readPage(drawnPage(), "the-model", () => false).catch((e) => e)).status, 400);
+    assert.equal((await readPage(await laid(), "the-model", () => false).catch((e) => e)).status, 400);
   });
   let asked = false;
   await withModel([refusedWith(500)], async () => {
-    assert.equal((await readPage(drawnPage(), "the-model", () => { asked = true; return true; }).catch((e) => e)).status, 500);
+    assert.equal((await readPage(await laid(), "the-model", () => { asked = true; return true; }).catch((e) => e)).status, 500);
   });
   assert.equal(asked, false, "a server error is not counted against the pages");
 });
