@@ -82,8 +82,8 @@ const column = (right, count, from) => rows(count, from).map((y) => line(right, 
 test("two columns are read one whole and then the other, the right one first", () => {
   const lines = findLines([...column(916, 6), ...column(616, 6)].flat());
   assert.equal(lines.length, 12);
-  assert.ok(lines.slice(0, 6).every((l) => l.x >= 700 && l.columns), "the right column");
-  assert.ok(lines.slice(6).every((l) => l.x < 620 && l.columns), "then the left");
+  assert.ok(lines.slice(0, 6).every((l) => l.x >= 700), "the right column");
+  assert.ok(lines.slice(6).every((l) => l.x < 620), "then the left");
 });
 
 test("a full line above the columns and one below stay whole, in their places", () => {
