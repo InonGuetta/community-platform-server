@@ -74,23 +74,15 @@ export const triggerPipeline = async (req, res) => {
 // transcript row as it now stands — `hebrew_fix_status`, `headings_status` or
 // `book_scan_status` at 'queued' — and the page polls that row until the LLM worker settles it.
 // They used to run inside this request, for minutes. See aiActions.js.
-export const fixHebrew = async (req, res) => {
+const queueAiAction = (/** @type {keyof typeof servicesTranscripts.AI_ACTIONS} */ name) => async (req, res) => {
   await assertMayEditTranscript(req);
-  const transcript = await servicesTranscripts.requestAiAction(Number(req.params.mediaId), "hebrewFix");
+  const transcript = await servicesTranscripts.requestAiAction(Number(req.params.mediaId), name);
   res.status(202).json(transcript);
 };
 
-export const generateKeyPointHeadings = async (req, res) => {
-  await assertMayEditTranscript(req);
-  const transcript = await servicesTranscripts.requestAiAction(Number(req.params.mediaId), "headings");
-  res.status(202).json(transcript);
-};
-
-export const scanBook = async (req, res) => {
-  await assertMayEditTranscript(req);
-  const transcript = await servicesTranscripts.requestAiAction(Number(req.params.mediaId), "bookScan");
-  res.status(202).json(transcript);
-};
+export const fixHebrew = queueAiAction("hebrewFix");
+export const generateKeyPointHeadings = queueAiAction("headings");
+export const scanBook = queueAiAction("bookScan");
 
 export const getBookPage = async (req, res) => {
   const page = await servicesTranscripts.getBookPage(
