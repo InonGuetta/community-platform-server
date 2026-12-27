@@ -1,6 +1,6 @@
 // @ts-check
 import jwt from "jsonwebtoken";
-import { getActiveUserById, tokenPredatesPasswordChange } from "../services/servicesAuth.js";
+import { getActiveUserById, getActiveUserWithMe, tokenPredatesPasswordChange } from "../services/servicesAuth.js";
 import { env } from "../lib/env.js";
 import { ERROR_CODES } from "../lib/AppError.js";
 
@@ -9,7 +9,9 @@ import { ERROR_CODES } from "../lib/AppError.js";
 // user who was deactivated (is_active=FALSE) or whose role was changed would
 // keep their old access until the token expired. Fetching the live row also
 // means downstream handlers always see the current role, not a stale one.
-export const verifyToken = async (req, res, next) => {
+//
+// `loadUser` is which read answers "who is this": the same check runs on either.
+const verifyTokenWith = (loadUser) => async (req, res, next) => {
   const token = req.cookies?.token;
   if (!token) {
     return res.status(401).json({ message: "Unauthorized", code: ERROR_CODES.UNAUTHORIZED });
@@ -25,7 +27,7 @@ export const verifyToken = async (req, res, next) => {
   try {
     // Shared with the socket handshake rather than written out here — see
     // getActiveUserById for why one copy of this question is load-bearing.
-    const user = await getActiveUserById(payload.id);
+    const user = await loadUser(payload.id);
     if (!user) {
       return res.status(401).json({ message: "Unauthorized", code: ERROR_CODES.UNAUTHORIZED });
     }
@@ -44,8 +46,15 @@ export const verifyToken = async (req, res, next) => {
     // business downstream — req.user is what handlers read as the caller's
     // identity, and it has never carried anything but these three.
     req.user = { id: user.id, email: user.email, role: user.role };
+    if (user.me) req.me = user.me;
     next();
   } catch (err) {
     next(err);
   }
 };
+
+export const verifyToken = verifyTokenWith(getActiveUserById);
+
+// GET /auth/me: the check's own read also brings the answer (req.me), so the
+// first request of every page load is one round trip to the database, not two.
+export const verifyTokenAndLoadMe = verifyTokenWith(getActiveUserWithMe);

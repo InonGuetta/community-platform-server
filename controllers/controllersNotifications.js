@@ -15,12 +15,11 @@ import { isAdmin } from "../lib/permissions.js";
 // counter on the "משתמשים" tab (REG-11). One poll rather than two, because the
 // navbar asks every minute on every open tab of every signed-in user.
 export const getNotifications = async (req, res) => {
-  const { items, unread } = await servicesNotifications.listForUser(req.user.id);
-  const body = { items, unread };
-  if (isAdmin(req.user)) {
-    body.pendingRoleRequests = await servicesNotifications.countPendingRoleRequests();
-  }
-  res.status(200).json(body);
+  const [{ items, unread }, pendingRoleRequests] = await Promise.all([
+    servicesNotifications.listForUser(req.user.id),
+    isAdmin(req.user) ? servicesNotifications.countPendingRoleRequests() : undefined,
+  ]);
+  res.status(200).json({ items, unread, ...(pendingRoleRequests !== undefined && { pendingRoleRequests }) });
 };
 
 export const markRead = async (req, res) => {

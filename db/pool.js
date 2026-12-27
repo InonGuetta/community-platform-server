@@ -82,6 +82,24 @@ if (!sslStrict) {
   );
 }
 
+// ── More than one warm connection, for the API server only ──────────────────
+//
+// A page asks for six to eight things at once, and `min: 1` leaves one
+// connection to answer them: the rest each opened their own, ~400ms to the
+// pooler (measured 2026-12-27: 550-660ms for a burst after 30 seconds' quiet,
+// 150-170ms for the same burst straight after). So the API server raises the
+// floor at boot and opens that many. The workers and the scripts never call
+// this: one connection is all they use between jobs.
+//
+// pg-pool reads `options.min` each time a connection is released, so raising it
+// after the pool was built is enough to keep them. The queries run TOGETHER on
+// purpose: one after another they would all be answered by the same connection.
+/** @param {number} count */
+export const keepConnectionsWarm = async (count) => {
+  pool.options.min = count;
+  await Promise.all(Array.from({ length: count }, () => pool.query("SELECT 1")));
+};
+
 // A pool-level error (e.g. an idle client dropped by Supabase) will crash the
 // process if nothing listens. Log and swallow — the next acquire opens a fresh
 // connection.

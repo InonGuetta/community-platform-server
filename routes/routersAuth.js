@@ -2,7 +2,7 @@
 import express, { Router } from "express";
 import rateLimit from "express-rate-limit";
 import passport from "../config/passport.js";
-import { verifyToken } from "../middleware/auth.js";
+import { verifyToken, verifyTokenAndLoadMe } from "../middleware/auth.js";
 import * as controllersAuth from "../controllers/controllersAuth.js";
 import * as controllersAvatars from "../controllers/controllersAvatars.js";
 import * as controllersPhone from "../controllers/controllersPhone.js";
@@ -52,7 +52,7 @@ router.post("/login", authLimiter, controllersAuth.login);
 // meant an expired or invalidated cookie answered 401 and was never cleared —
 // the browser kept sending a dead token on every request.
 router.post("/logout", controllersAuth.logout);
-router.get("/me", verifyToken, controllersAuth.getMe);
+router.get("/me", verifyTokenAndLoadMe, controllersAuth.getMe);
 
 // Public by necessity: somebody who cannot sign in is the only person who ever
 // needs these. Neither reveals whether an address has an account — see

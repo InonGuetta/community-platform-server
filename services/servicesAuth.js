@@ -674,7 +674,7 @@ export const updateProfile = async (userId, { displayName = undefined, avatarUrl
   return result.rows[0];
 };
 
-export const getMe = async (userId) => {
+const findMe = async (userId) => {
   const result = await pool.query(
     // requested_role and approval_status ride along so the client can draw the
     // "your request is waiting" banner without a second call. They are not
@@ -682,13 +682,31 @@ export const getMe = async (userId) => {
     // the verified number and one still waiting for its code.
     `SELECT u.id, u.email, u.role, u.display_name, u.avatar_url, u.created_at,
             u.requested_role, u.approval_status, u.rejection_reason, u.locale,
+            u.password_changed_at,
             ${PHONE_STATE_SQL}
      FROM users u ${PHONE_PENDING_JOIN} WHERE u.id=$1 AND u.is_active=TRUE`,
     [userId]
   );
-  if (result.rows.length === 0) throw notFound("User not found");
-  const { phone_e164: _e164, ...row } = result.rows[0];
-  return { ...row, ...phoneStateOf(result.rows[0]) };
+  if (result.rows.length === 0) return null;
+  // Neither is the client's: the whole number, and when the password changed.
+  const { phone_e164: _e164, password_changed_at, ...row } = result.rows[0];
+  return { me: { ...row, ...phoneStateOf(result.rows[0]) }, password_changed_at };
+};
+
+export const getMe = async (userId) => {
+  const found = await findMe(userId);
+  if (!found) throw notFound("User not found");
+  return found.me;
+};
+
+// For GET /auth/me alone (middleware/auth.js → verifyTokenAndLoadMe): the
+// session check and the answer are both this user's row, so one read serves
+// both. The same shape getActiveUserById gives the check, with the answer on it.
+export const getActiveUserWithMe = async (userId) => {
+  const found = await findMe(userId);
+  if (!found) return null;
+  const { id, email, role } = found.me;
+  return { id, email, role, password_changed_at: found.password_changed_at, me: found.me };
 };
 
 // ── Asking for a role after registration ────────────────────────────────────

@@ -168,9 +168,9 @@ export const logout = (req, res) => {
   res.status(200).json({ message: "Logged out" });
 };
 
-export const getMe = async (req, res) => {
-  const user = await servicesAuth.getMe(req.user.id);
-  res.status(200).json(user);
+// Loaded with the session check itself (verifyTokenAndLoadMe).
+export const getMe = (req, res) => {
+  res.status(200).json(req.me);
 };
 
 // ── Account recovery ────────────────────────────────────────────────────────

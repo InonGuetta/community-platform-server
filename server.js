@@ -7,7 +7,7 @@ import { env } from "./lib/env.js";
 import { initMonitoring, captureError, flushMonitoring } from "./lib/monitoring.js";
 import { createServer } from "http";
 import { createApp } from "./app.js";
-import { pool } from "./db/pool.js";
+import { pool, keepConnectionsWarm } from "./db/pool.js";
 import { transcriptionQueue } from "./queue/transcriptionQueue.js";
 import { llmQueue } from "./queue/llmQueue.js";
 import { initSockets } from "./sockets/socketManager.js";
@@ -103,8 +103,9 @@ process.on("uncaughtException", (err) => {
 
 // Warm the pg pool before traffic arrives so the SSL handshake / cold
 // Supabase connection happens on boot — not on the user's first login,
-// where it manifested as ECONNRESET on /api/auth/login.
-pool.query("SELECT 1").catch((err) =>
+// where it manifested as ECONNRESET on /api/auth/login. Several, because a page
+// asks for several things at once (db/pool.js).
+keepConnectionsWarm(env.databaseWarmConnections).catch((err) =>
   logger.error("[pg pool] warmup failed:", err.message)
 );
 

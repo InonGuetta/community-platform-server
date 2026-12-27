@@ -253,13 +253,24 @@ export const getTranscriptByMediaId = async (mediaId, scope = { courses: [], dra
   // of its own, it inherits the item's. Refused in the transcript's words — the
   // code this endpoint has always answered — and the same for a lesson that
   // does not exist.
-  if (!(await canScopeSeeMediaId(mediaId, scope))) {
+  //
+  // The transcript's row is asked for alongside it, not after: nothing of it is
+  // sent before the guard has answered. The text waits for the guard — a hidden
+  // book would otherwise cost megabytes to refuse.
+  const [visible, transcript] = await Promise.all([
+    canScopeSeeMediaId(mediaId, scope),
+    pool.query("SELECT * FROM transcripts WHERE media_id=$1", [mediaId]),
+  ]);
+  if (!visible) {
     logger.debug(`[BE:svc] getTranscriptByMediaId mediaId=${mediaId} ✗ not visible`);
     throw notFound("Transcript not found", ERROR_CODES.TRANSCRIPT_NOT_FOUND);
   }
+  if (transcript.rows.length === 0) {
+    logger.debug(`[BE:svc] getTranscriptByMediaId mediaId=${mediaId} ✗ not found`);
+    throw notFound("Transcript not found", ERROR_CODES.TRANSCRIPT_NOT_FOUND);
+  }
 
-  const [transcript, chunks, timing] = await Promise.all([
-    pool.query("SELECT * FROM transcripts WHERE media_id=$1", [mediaId]),
+  const [chunks, timing] = await Promise.all([
     // Explicit columns (not SELECT *) so the embedding vector(1536) — added in
     // migration 010 — never ships to the client on every transcript load.
     pool.query(
@@ -278,11 +289,6 @@ export const getTranscriptByMediaId = async (mediaId, scope = { courses: [], dra
       ? pool.query("SELECT anchors FROM transcript_timings WHERE media_id=$1", [mediaId])
       : Promise.resolve({ rows: [] }),
   ]);
-
-  if (transcript.rows.length === 0) {
-    logger.debug(`[BE:svc] getTranscriptByMediaId mediaId=${mediaId} ✗ not found`);
-    throw notFound("Transcript not found", ERROR_CODES.TRANSCRIPT_NOT_FOUND);
-  }
 
   logger.debug(`[BE:svc] getTranscriptByMediaId mediaId=${mediaId} ✓ status=${transcript.rows[0].status} chunks=${chunks.rows.length}`);
   return {
