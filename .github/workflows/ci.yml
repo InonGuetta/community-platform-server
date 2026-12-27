@@ -22,7 +22,7 @@ jobs:
         # 20 is the oldest release this is expected to run on; 22 is what a
         # current deployment would use. Development happens on 23, so the
         # matrix is what catches a syntax or API that is newer than the floor.
-        node: [20, 22]
+        node: [20, 22, 24]
 
     steps:
       # Checked out under "server" rather than at the workspace root, so the
