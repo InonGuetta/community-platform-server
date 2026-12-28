@@ -29,6 +29,14 @@ const joinLimiter = userRateLimit({
   message: "Too many join attempts, please try again later",
 });
 
+// Writing to a whole course (PRD CRS-9): each one is a bell and a mail to every
+// student in it.
+const announceLimiter = userRateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  message: "Too many announcements, please try again later",
+});
+
 // Before "/:id", like "/my" below: anybody signed in may ask to join, and
 // manage their own waiting requests.
 router.post("/join", joinLimiter, controllersCourses.joinByCode);
@@ -104,6 +112,14 @@ router.post(
 // progress — for anybody following it; arranging them — for its lecturer.
 router.get("/:id/lessons", validateIntParam("id"), controllersCourses.getCourseLessons);
 router.put("/:id/lessons/order", canManage, validateIntParam("id"), controllersCourses.reorderCourseLessons);
+router.delete(
+  "/:id/lessons/:mediaId",
+  canManage,
+  validateIntParam("id"),
+  validateIntParam("mediaId"),
+  controllersCourses.removeLessonFromCourse
+);
+router.post("/:id/announcements", canManage, announceLimiter, validateIntParam("id"), controllersCourses.announce);
 // Who of the course's students heard what (PRD CRS-4) — its lecturer's only.
 router.get("/:id/report", canManage, validateIntParam("id"), controllersCourses.getCourseReport);
 

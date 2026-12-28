@@ -10,7 +10,7 @@
 // saveWatchProgress) — and reading it across a course instead of one lesson.
 import { pool } from "../db/pool.js";
 import { visibleMediaSql } from "../lib/permissions.js";
-import { badRequest } from "../lib/AppError.js";
+import { badRequest, notFound } from "../lib/AppError.js";
 
 // Nine tenths: the closing words of a shiur, the questions after it and the
 // last save the player did not get to make before the tab closed do not stand
@@ -75,6 +75,27 @@ export const reorderCourseLessons = async (courseId, mediaIds) => {
     [courseId, mediaIds]
   );
   return { courseId: Number(courseId), order: mediaIds };
+};
+
+/**
+ * Takes a lesson out of its course (PRD CRS-8) — the course's lecturer's to do,
+ * whoever uploaded it. The lesson itself is not deleted.
+ *
+ * It goes back to a DRAFT in the same statement: a published lesson with no
+ * course is the general library, which every student sees (lib/permissions.js),
+ * so taking a lesson out of one course would otherwise show it to everybody.
+ * Its uploader, or an admin, publishes it again on purpose.
+ */
+export const removeLessonFromCourse = async (courseId, mediaId) => {
+  const { rows } = await pool.query(
+    `UPDATE media_items
+        SET course_id = NULL, course_position = NULL, is_published = FALSE
+      WHERE id = $1 AND course_id = $2
+      RETURNING id`,
+    [mediaId, courseId]
+  );
+  if (rows.length === 0) throw notFound("This lesson is not in this course");
+  return { removed: true, courseId: Number(courseId), mediaId: Number(mediaId) };
 };
 
 // ── The lecturer's report (PRD CRS-4) ───────────────────────────────────────

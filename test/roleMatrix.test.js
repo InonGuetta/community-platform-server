@@ -159,6 +159,8 @@ const MATRIX = {
   "get /api/courses/:id/lessons": ANY,
   "put /api/courses/:id/lessons/order": LECTURER,
   "get /api/courses/:id/report": LECTURER,
+  "delete /api/courses/:id/lessons/:mediaId": LECTURER,
+  "post /api/courses/:id/announcements": LECTURER,
   "get /api/courses/join-requests/mine": ANY,
   "delete /api/courses/join-requests/:requestId": ANY,
   "post /api/courses/:id/join-code": LECTURER,

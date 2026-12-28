@@ -27,7 +27,7 @@ const STUDENT = { id: 13, email: "student@example.com", role: "student", is_acti
 
 const COURSE = {
   id: 4, title: "גמרא", lecturer_id: OWNER.id, is_active: true,
-  join_code: "ABC234", pending_join_count: 2, student_count: 7, media_count: 3,
+  join_code: "ABC234", pending_join_count: 2, oldest_join_request_at: "2026-12-01T10:00:00Z", student_count: 7, media_count: 3,
 };
 
 const cookieFor = (user) =>
@@ -83,6 +83,7 @@ test("how many wait to join is told to the course's lecturer and an admin only",
       assert.equal(res.status, 200);
       const course = Array.isArray(res.body) ? res.body[0] : res.body;
       assert.equal("pending_join_count" in course, sees, `${caller.email} ${path} pending_join_count`);
+      assert.equal("oldest_join_request_at" in course, sees, `${caller.email} ${path} oldest_join_request_at`);
       assert.equal("join_code" in course, sees, `${caller.email} ${path} join_code`);
       // How many study in it is its lecturer's too; that it exists is everyone's.
       assert.equal("student_count" in course, sees, `${caller.email} ${path} student_count`);

@@ -57,6 +57,13 @@ export const NOTIFICATION_TYPES = Object.freeze({
   COURSE_JOIN_REQUEST: "course_join_request",
   COURSE_JOIN_APPROVED: "course_join_approved",
   COURSE_JOIN_REJECTED: "course_join_rejected",
+  // Told to the person whose place in a course somebody else changed (NOTIF-10):
+  // added to its roster, taken off it, or made its lecturer.
+  COURSE_ENROLLED: "course_enrolled",
+  COURSE_REMOVED: "course_removed",
+  COURSE_ASSIGNED: "course_assigned",
+  // To a course's students: what its lecturer wrote to all of them (CRS-9).
+  COURSE_ANNOUNCEMENT: "course_announcement",
   // To an account whose verified number another account has just proved — and
   // so taken (services/servicesPhone.js). The number in the payload is masked.
   PHONE_MOVED: "phone_moved",
@@ -75,15 +82,21 @@ export const EMAIL_CATEGORIES = Object.freeze({
   role_requests: { types: ["role_request"], roles: ["admin"] },
   join_requests: { types: ["course_join_request"], roles: ["lecturer", "admin"] },
   // Every role: a lecturer may join a colleague's course too (PRD D6).
-  enrolments: { types: ["course_join_approved", "course_join_rejected"], roles: ["student", "lecturer", "admin"] },
+  enrolments: {
+    types: ["course_join_approved", "course_join_rejected", "course_enrolled", "course_removed"],
+    roles: ["student", "lecturer", "admin"],
+  },
+  announcements: { types: ["course_announcement"], roles: ["student", "lecturer", "admin"] },
+  teaching: { types: ["course_assigned"], roles: ["lecturer", "admin"] },
   // One's own account: a phone number taken by another account.
   account: { types: ["phone_moved"], roles: ["student", "lecturer", "admin"] },
 });
 
 // The categories an SMS may carry — what is worth a message to a phone: a
-// session about to happen, one's own lesson finished, an answer about joining
-// a course. Not a new lesson (a course can publish ten in an evening), not the
-// requests waiting for a lecturer or an admin, not the account notice (the
+// session about to happen, one's own lesson finished, being let into a course
+// or taken out of it. Not a new lesson (a course can publish ten in an
+// evening), not a lecturer's announcement (its words do not fit an SMS), not
+// the requests waiting for a lecturer or an admin, not the account notice (the
 // number it is about has just left).
 export const SMS_CATEGORIES = Object.freeze(["sessions", "processing", "enrolments"]);
 export const isSmsCategory = (category) => category === ALL_CATEGORIES || SMS_CATEGORIES.includes(category);
@@ -136,10 +149,12 @@ export const LIST_LIMIT = 30;
  * @param {number[]} userIds
  * @param {string} type     one of NOTIFICATION_TYPES
  * @param {Record<string, unknown>} [payload] facts the client and the mailer word — ids, a title, a name
- * @param {{ onceBy?: string, attachments?: object[] | ((locale: string|null) => object[]) }} [options]
+ * @param {{ onceBy?: string, attachments?: object[] | ((locale: string|null) => object[]), onStored?: (count: number) => void }} [options]
+ *   `onStored` is called once the rows are written, before any mail: for a
+ *   caller whose answer is "it was sent", and who must not wait for the mails.
  * @returns {Promise<number>} how many in-app rows were written
  */
-export const deliver = async (userIds, type, payload = {}, { onceBy, attachments } = {}) => {
+export const deliver = async (userIds, type, payload = {}, { onceBy, attachments, onStored } = {}) => {
   const ids = [...new Set((userIds ?? []).map(Number).filter(Number.isInteger))];
   if (ids.length === 0) return 0;
   const category = categoryOf(type);
@@ -176,6 +191,8 @@ export const deliver = async (userIds, type, payload = {}, { onceBy, attachments
          ) AS sms_to`,
       [ids, type, JSON.stringify(payload), category, onceBy ?? null, onceValue, smsPossible]
     );
+
+    onStored?.(rows.length);
 
     // The SMS first: the one that is urgent ("the session has started") must
     // not wait behind a mail to every other recipient. The month's cap is read
@@ -220,6 +237,21 @@ export const deliver = async (userIds, type, payload = {}, { onceBy, attachments
  * @param {Record<string, unknown>} [payload]
  */
 export const notify = async (userId, type, payload = {}) => (await deliver([userId], type, payload)) > 0;
+
+/**
+ * A lecturer's words to a course's students (PRD CRS-9). Resolves as soon as
+ * the bells have it, with how many; the mails follow on their own. 0 means it
+ * reached nobody, and the caller must say so: here, unlike everywhere else, the
+ * notification IS the action.
+ *
+ * @param {number[]} userIds
+ * @param {Record<string, unknown>} payload
+ * @returns {Promise<number>}
+ */
+export const announceToCourse = (userIds, payload) =>
+  new Promise((resolve) => {
+    void deliver(userIds, NOTIFICATION_TYPES.COURSE_ANNOUNCEMENT, payload, { onStored: resolve }).then(resolve);
+  });
 
 /**
  * Tell every active admin. Returns how many were told.

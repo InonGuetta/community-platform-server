@@ -47,6 +47,7 @@ const LANGUAGES = ["he", "yi", "en", "fr", "es"];
 const SMS_TYPES = [
   "session_scheduled", "session_reminder", "session_starting",
   "processing_done", "processing_error", "course_join_approved", "course_join_rejected",
+  "course_enrolled", "course_removed",
 ];
 
 // ── Wording ─────────────────────────────────────────────────────────────────

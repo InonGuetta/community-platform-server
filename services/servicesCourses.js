@@ -18,7 +18,9 @@ const LIST_COLUMNS = `
   (SELECT COUNT(*)::int FROM enrollments e WHERE e.course_id = c.id) AS student_count,
   (SELECT COUNT(*)::int FROM media_items m WHERE m.course_id = c.id) AS media_count,
   (SELECT COUNT(*)::int FROM course_join_requests r JOIN users ru ON ru.id = r.user_id
-    WHERE r.course_id = c.id AND r.status = 'pending' AND ru.is_active = TRUE) AS pending_join_count`;
+    WHERE r.course_id = c.id AND r.status = 'pending' AND ru.is_active = TRUE) AS pending_join_count,
+  (SELECT MIN(r.created_at) FROM course_join_requests r JOIN users ru ON ru.id = r.user_id
+    WHERE r.course_id = c.id AND r.status = 'pending' AND ru.is_active = TRUE) AS oldest_join_request_at`;
 
 // The catalogue. `activeOnly` is for a reader who does not manage courses: a
 // closed course is an administrative state, not something to browse. The
@@ -159,6 +161,19 @@ export const getEnrolledCourseIds = async (studentId) => {
     [studentId]
   );
   return result.rows.map((row) => Number(row.course_id));
+};
+
+// Who a course's announcement goes to, and the name it goes out under — the
+// person writing, who may be an admin and not the course's lecturer.
+export const getAnnouncementParties = async (courseId, senderId) => {
+  const [students, sender] = await Promise.all([
+    pool.query("SELECT student_id FROM enrollments WHERE course_id = $1 AND student_id <> $2", [courseId, senderId]),
+    pool.query("SELECT display_name FROM users WHERE id = $1", [senderId]),
+  ]);
+  return {
+    studentIds: students.rows.map((row) => Number(row.student_id)),
+    senderName: sender.rows[0]?.display_name ?? null,
+  };
 };
 
 // The courses one student belongs to, in full. This is what the "my courses"

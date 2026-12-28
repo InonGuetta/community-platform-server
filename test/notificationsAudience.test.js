@@ -359,8 +359,10 @@ test("the preferences offer a student only the mail a student can get", async ()
       // `sms` is null where an SMS never goes (migration 054).
       { key: "sessions", email: false, sms: false },
       { key: "new_lessons", email: true, sms: null },
-      // The answer to a request to join a course by its code (PRD ROST-9).
+      // The answer to a request to join (PRD ROST-9); added, or removed (NOTIF-10).
       { key: "enrolments", email: true, sms: false },
+      // What a lecturer writes to a whole course (PRD CRS-9).
+      { key: "announcements", email: true, sms: null },
       // One's own account: a phone number taken by another account.
       { key: "account", email: true, sms: null },
     ]);

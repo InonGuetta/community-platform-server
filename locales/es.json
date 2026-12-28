@@ -114,6 +114,18 @@
         "subject": "Se quitó el número de teléfono de tu cuenta",
         "body": "El número {{phone}} se acaba de verificar en otra cuenta, así que se quitó de la tuya y tus notificaciones por SMS están desactivadas. Si no fuiste tú, puedes volver a añadir el número en la página de tu cuenta.",
         "link": "Mi cuenta"
+      },
+      "course": {
+        "link": "A la página del curso",
+        "enrolledSubject": "Te añadieron al curso {{course}}",
+        "enrolled": "Te añadieron al curso «{{course}}». Sus clases ya están abiertas para ti.",
+        "removedSubject": "Te quitaron del curso {{course}}",
+        "removed": "Te quitaron del curso «{{course}}» y sus clases ya no están abiertas para ti. Si es un error, contacta con el profesor.",
+        "assignedSubject": "Ahora impartes el curso {{course}}",
+        "assigned": "Se te asignó el curso «{{course}}». En su página puedes añadir clases y alumnos y crear un código de acceso.",
+        "announcementSubject": "Un mensaje del curso {{course}}",
+        "announcementFrom": "{{name}} escribió a todos los alumnos del curso «{{course}}»:",
+        "announcement": "Un mensaje para todos los alumnos del curso «{{course}}»:"
       }
     },
     "unsubscribe": {
@@ -130,7 +142,9 @@
       "processing_done": "El procesamiento de \"{{title}}\" ha terminado",
       "processing_error": "El procesamiento de \"{{title}}\" ha fallado",
       "course_join_approved": "Te aceptaron en el curso \"{{title}}\"",
-      "course_join_rejected": "Tu solicitud para unirte a \"{{title}}\" no fue aprobada"
+      "course_join_rejected": "Tu solicitud para unirte a \"{{title}}\" no fue aprobada",
+      "course_enrolled": "Te añadieron al curso \"{{title}}\"",
+      "course_removed": "Te quitaron del curso \"{{title}}\""
     }
   }
 }

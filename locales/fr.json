@@ -114,6 +114,18 @@
         "subject": "Votre numéro de téléphone a été retiré de votre compte",
         "body": "Le numéro {{phone}} vient d'être vérifié sur un autre compte : il a donc été retiré du vôtre et vos notifications par SMS sont désactivées. Si ce n'était pas vous, vous pouvez ajouter le numéro à nouveau sur la page de votre compte.",
         "link": "Mon compte"
+      },
+      "course": {
+        "link": "Vers la page du cours",
+        "enrolledSubject": "Vous avez été ajouté au cours {{course}}",
+        "enrolled": "Vous avez été ajouté au cours « {{course}} ». Ses leçons vous sont maintenant ouvertes.",
+        "removedSubject": "Vous avez été retiré du cours {{course}}",
+        "removed": "Vous avez été retiré du cours « {{course}} », et ses leçons ne vous sont plus ouvertes. S'il s'agit d'une erreur, contactez l'enseignant.",
+        "assignedSubject": "Vous enseignez maintenant le cours {{course}}",
+        "assigned": "Le cours « {{course}} » vous a été confié. Sur sa page, vous pouvez ajouter des leçons et des étudiants et créer un code d'inscription.",
+        "announcementSubject": "Un message du cours {{course}}",
+        "announcementFrom": "{{name}} a écrit à tous les étudiants du cours « {{course}} » :",
+        "announcement": "Un message à tous les étudiants du cours « {{course}} » :"
       }
     },
     "unsubscribe": {
@@ -130,7 +142,9 @@
       "processing_done": "Le traitement de \"{{title}}\" est terminé",
       "processing_error": "Le traitement de \"{{title}}\" a échoué",
       "course_join_approved": "Vous avez été accepté au cours \"{{title}}\"",
-      "course_join_rejected": "Votre demande pour rejoindre \"{{title}}\" n'a pas été acceptée"
+      "course_join_rejected": "Votre demande pour rejoindre \"{{title}}\" n'a pas été acceptée",
+      "course_enrolled": "Vous avez été ajouté au cours \"{{title}}\"",
+      "course_removed": "Vous avez été retiré du cours \"{{title}}\""
     }
   }
 }

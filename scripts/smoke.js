@@ -5,12 +5,12 @@ import { getActiveUserById, updateProfile, getMe } from "../services/servicesAut
 import { removeAvatar, avatarKeyOf } from "../services/servicesAvatars.js";
 import { searchMetadata, mergeWithMetadata } from "../services/transcripts/search.js";
 import { getAllMedia, getContinueWatching, getHistory, recordView, getMediaPage, countMedia, getCreators, getCreatorProfile, saveWatchProgress, getPublicMedia } from "../services/servicesMedia.js";
-import { getCourseLessons, reorderCourseLessons, trackSummary, getCourseReport } from "../services/servicesCourseTrack.js";
+import { getCourseLessons, reorderCourseLessons, removeLessonFromCourse, trackSummary, getCourseReport } from "../services/servicesCourseTrack.js";
 import { MEDIA_SORTS } from "../lib/validate.js";
 import { getActiveSessions, getUpcomingSessions } from "../services/servicesSessions.js";
 import { getNotesByUser, getNotesWithBodies, getNotesAboutMedia } from "../services/servicesNotes.js";
 import { getPendingApprovals } from "../services/servicesUsers.js";
-import { getStudentsOfLecturer, searchEnrollableUsers, getAllCourses, deleteCourse } from "../services/servicesCourses.js";
+import { getStudentsOfLecturer, searchEnrollableUsers, getAllCourses, deleteCourse, getAnnouncementParties } from "../services/servicesCourses.js";
 import {
   getBookmarksByUser, createBookmark, deleteBookmark,
 } from "../services/servicesBookmarks.js";
@@ -1136,6 +1136,19 @@ const checks = [
           "SELECT 1 FROM enrollments WHERE course_id = $1 AND student_id = $2", [course.id, joiner.id]
         );
         if (enrolled.length !== 1) throw new Error("approving did not enrol");
+
+        // Who an announcement goes to, and a lesson taken out of the course: it
+        // must come back a draft, or every student would see it.
+        const { studentIds } = await getAnnouncementParties(course.id, lecturer.id);
+        if (!studentIds.includes(Number(joiner.id))) throw new Error("an announcement would miss the enrolled student");
+        const { rows: [lesson] } = await client.query(
+          `INSERT INTO media_items (title, media_type, s3_key, uploader_id, course_id, is_published)
+           VALUES ('__smoke lesson', 'audio', '__smoke/none', $1, $2, TRUE) RETURNING id`,
+          [lecturer.id, course.id]
+        );
+        await removeLessonFromCourse(course.id, lesson.id);
+        const { rows: [left] } = await client.query("SELECT course_id, is_published FROM media_items WHERE id = $1", [lesson.id]);
+        if (left.course_id !== null || left.is_published) throw new Error("a lesson taken out of a course is not a draft");
 
         // Now in use: a lecturer's delete is refused, an admin's goes through.
         const refused = await deleteCourse(course.id, { onlyIfEmpty: true }).then(() => null, (err) => err);

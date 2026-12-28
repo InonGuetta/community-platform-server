@@ -114,6 +114,18 @@
         "subject": "מספר הטלפון הוסר מהחשבון שלך",
         "body": "המספר {{phone}} אומת עכשיו בחשבון אחר, ולכן הוסר מהחשבון שלך וההתראות ב־SMS כבו. אם זה לא היה אתה, אפשר להוסיף את המספר מחדש בעמוד החשבון.",
         "link": "לחשבון שלי"
+      },
+      "course": {
+        "link": "לעמוד הקורס",
+        "enrolledSubject": "נוספת לקורס {{course}}",
+        "enrolled": "נוספת לקורס \"{{course}}\". השיעורים שלו פתוחים לך עכשיו.",
+        "removedSubject": "הוסרת מהקורס {{course}}",
+        "removed": "הוסרת מהקורס \"{{course}}\", והשיעורים שלו כבר לא פתוחים לך. אם זו טעות, אפשר לפנות למרצה.",
+        "assignedSubject": "הקורס {{course}} בהוראתך",
+        "assigned": "הקורס \"{{course}}\" נמסר לניהולך. בעמוד הקורס אפשר להוסיף שיעורים ותלמידים ולפתוח קוד הצטרפות.",
+        "announcementSubject": "הודעה מהקורס {{course}}",
+        "announcementFrom": "{{name}} כותב לכל תלמידי הקורס \"{{course}}\":",
+        "announcement": "הודעה לכל תלמידי הקורס \"{{course}}\":"
       }
     },
     "unsubscribe": {
@@ -130,7 +142,9 @@
       "processing_done": "העיבוד של \"{{title}}\" הסתיים",
       "processing_error": "העיבוד של \"{{title}}\" נכשל",
       "course_join_approved": "התקבלת לקורס \"{{title}}\"",
-      "course_join_rejected": "הבקשה להצטרף לקורס \"{{title}}\" לא אושרה"
+      "course_join_rejected": "הבקשה להצטרף לקורס \"{{title}}\" לא אושרה",
+      "course_enrolled": "נוספת לקורס \"{{title}}\"",
+      "course_removed": "הוסרת מהקורס \"{{title}}\""
     }
   }
 }

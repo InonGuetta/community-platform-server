@@ -3,8 +3,8 @@ import * as servicesCourses from "../services/servicesCourses.js";
 import * as servicesCourseJoin from "../services/servicesCourseJoin.js";
 import * as servicesCourseTrack from "../services/servicesCourseTrack.js";
 import { viewerScopeFor } from "../services/servicesVisibility.js";
-import { requireIdList } from "../lib/validate.js";
-import { notify, notifyAdmins, NOTIFICATION_TYPES } from "../services/servicesNotifications.js";
+import { requireAnnouncement, requireIdList } from "../lib/validate.js";
+import { announceToCourse, notify, notifyAdmins, NOTIFICATION_TYPES } from "../services/servicesNotifications.js";
 import { optionalId } from "../lib/validate.js";
 import { forbidden, badRequest } from "../lib/AppError.js";
 // Managing a course follows the same shape as managing media: an admin may touch
@@ -20,7 +20,7 @@ import { assertCanManageCourse, canManageCourse, isAdmin, isPrivileged } from ".
 // Same shape as publicMedia/publicSession.
 const publicCourse = (user) => (course) => {
   if (canManageCourse(user, course)) return course;
-  const { join_code, pending_join_count, student_count, ...rest } = course;
+  const { join_code, pending_join_count, oldest_join_request_at, student_count, ...rest } = course;
   return rest;
 };
 
@@ -38,6 +38,13 @@ export const getCourseById = async (req, res) => {
   res.status(200).json(publicCourse(req.user)(course));
 };
 
+// Somebody's place in a course changed (NOTIF-10): they are told, unless they
+// did it themselves. Not awaited — the change is saved, and notify never throws.
+const tellAbout = (type, actor, userId, course) => {
+  if (Number(userId) === Number(actor.id)) return;
+  void notify(Number(userId), type, { courseId: course.id, courseTitle: course.title });
+};
+
 export const createCourse = async (req, res) => {
   const { title, description, lecturerId } = req.body ?? {};
   // A lecturer creating a course owns it by default; only an admin may hand a
@@ -46,6 +53,7 @@ export const createCourse = async (req, res) => {
   const owner =
     isAdmin(req.user) ? optionalId(lecturerId, "lecturerId") : req.user.id;
   const course = await servicesCourses.createCourse({ title, description, lecturerId: owner });
+  if (course.lecturer_id) tellAbout(NOTIFICATION_TYPES.COURSE_ASSIGNED, req.user, course.lecturer_id, course);
   res.status(201).json(course);
 };
 
@@ -70,6 +78,10 @@ export const updateCourse = async (req, res) => {
     lecturerId: optionalId(lecturerId, "lecturerId"),
     isActive,
   });
+  // Saving the form with the same lecturer in it assigns nobody.
+  if (course.lecturer_id && Number(course.lecturer_id) !== Number(existing.lecturer_id)) {
+    tellAbout(NOTIFICATION_TYPES.COURSE_ASSIGNED, req.user, course.lecturer_id, course);
+  }
   res.status(200).json(course);
 };
 
@@ -132,16 +144,20 @@ export const getMyCourses = async (req, res) => {
 // the second, opening the first would let any lecturer add students to every
 // course on the platform.
 export const enrollStudent = async (req, res) => {
-  assertCanManageCourse(req.user, await servicesCourses.getCourseById(req.params.id));
+  const course = await servicesCourses.getCourseById(req.params.id);
+  assertCanManageCourse(req.user, course);
   const studentId = optionalId(req.body?.studentId, "studentId");
   if (studentId === null || studentId === undefined) throw badRequest("studentId is required");
   const enrollment = await servicesCourses.enrollStudent(req.params.id, studentId);
+  tellAbout(NOTIFICATION_TYPES.COURSE_ENROLLED, req.user, studentId, course);
   res.status(201).json(enrollment);
 };
 
 export const unenrollStudent = async (req, res) => {
-  assertCanManageCourse(req.user, await servicesCourses.getCourseById(req.params.id));
+  const course = await servicesCourses.getCourseById(req.params.id);
+  assertCanManageCourse(req.user, course);
   const result = await servicesCourses.unenrollStudent(req.params.id, req.params.studentId);
+  tellAbout(NOTIFICATION_TYPES.COURSE_REMOVED, req.user, req.params.studentId, course);
   res.status(200).json(result);
 };
 
@@ -263,6 +279,30 @@ export const reorderCourseLessons = async (req, res) => {
   assertCanManageCourse(req.user, await servicesCourses.getCourseById(req.params.id));
   const mediaIds = requireIdList(req.body?.mediaIds, "mediaIds");
   res.status(200).json(await servicesCourseTrack.reorderCourseLessons(req.params.id, mediaIds));
+};
+
+// Taking a lesson out of the course (PRD CRS-8). The COURSE's manager, not the
+// lesson's: a lecturer decides what is in their course, whoever uploaded it. It
+// stops being published — see the service.
+export const removeLessonFromCourse = async (req, res) => {
+  assertCanManageCourse(req.user, await servicesCourses.getCourseById(req.params.id));
+  res.status(200).json(await servicesCourseTrack.removeLessonFromCourse(req.params.id, req.params.mediaId));
+};
+
+// A message to all of the course's students (PRD CRS-9), one way. Answers how
+// many it reached, once it is in their bells; the mails go out after.
+export const announce = async (req, res) => {
+  const course = await servicesCourses.getCourseById(req.params.id);
+  assertCanManageCourse(req.user, course);
+  const message = requireAnnouncement(req.body?.message);
+  const { studentIds, senderName } = await servicesCourses.getAnnouncementParties(course.id, req.user.id);
+  if (studentIds.length === 0) throw badRequest("This course has no students to write to");
+
+  const sent = await announceToCourse(studentIds, {
+    courseId: course.id, courseTitle: course.title, senderName, message,
+  });
+  if (sent === 0) throw new Error("the course announcement reached nobody");
+  res.status(201).json({ sent });
 };
 
 // The lecturer's report (PRD CRS-4): who of this course's students heard what.

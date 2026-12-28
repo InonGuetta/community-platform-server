@@ -114,6 +114,18 @@
         "subject": "Your phone number was removed from your account",
         "body": "The number {{phone}} was just verified on another account, so it was removed from yours and your SMS notifications are off. If that was not you, you can add the number again on your account page.",
         "link": "My account"
+      },
+      "course": {
+        "link": "To the course page",
+        "enrolledSubject": "You were added to the course {{course}}",
+        "enrolled": "You were added to the course \"{{course}}\". Its lessons are open to you now.",
+        "removedSubject": "You were removed from the course {{course}}",
+        "removed": "You were removed from the course \"{{course}}\", and its lessons are no longer open to you. If this is a mistake, contact the lecturer.",
+        "assignedSubject": "You now teach the course {{course}}",
+        "assigned": "The course \"{{course}}\" was handed to you. On its page you can add lessons and students and create a join code.",
+        "announcementSubject": "A message from the course {{course}}",
+        "announcementFrom": "{{name}} wrote to everyone in the course \"{{course}}\":",
+        "announcement": "A message to everyone in the course \"{{course}}\":"
       }
     },
     "unsubscribe": {
@@ -130,7 +142,9 @@
       "processing_done": "Processing of \"{{title}}\" is done",
       "processing_error": "Processing of \"{{title}}\" failed",
       "course_join_approved": "You were accepted to the course \"{{title}}\"",
-      "course_join_rejected": "Your request to join \"{{title}}\" was not approved"
+      "course_join_rejected": "Your request to join \"{{title}}\" was not approved",
+      "course_enrolled": "You were added to the course \"{{title}}\"",
+      "course_removed": "You were removed from the course \"{{title}}\""
     }
   }
 }
