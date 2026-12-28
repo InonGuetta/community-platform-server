@@ -251,6 +251,11 @@ const insertMailedToken = async (userId, purpose, ttlMs) => {
 export const issueVerificationToken = (userId) =>
   insertMailedToken(userId, TOKEN_PURPOSE.VERIFY, VERIFICATION_TTL_MS);
 
+// The same link "שכחתי סיסמה" mails, for an admin sending it to a member
+// (servicesUsers.createResetLinkFor, which decides whether the account may have one).
+/** @param {number} userId */
+export const issueResetToken = (userId) => insertMailedToken(userId, TOKEN_PURPOSE.RESET, RESET_TTL_MS);
+
 // A fresh link for the signed-in user who asked for one again (the profile's
 // "שליחת מייל אימות"). The same token as sign-up's — issueVerificationToken, same
 // purpose, same lifetime — so the link it mails is verified by verifyEmail like

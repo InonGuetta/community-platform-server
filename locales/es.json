@@ -23,6 +23,12 @@
       "validity": "El enlace es válido durante una hora y solo se puede usar una vez.",
       "ignore": "Si no pediste restablecer la contraseña, puedes ignorar este mensaje: no ha cambiado nada en tu cuenta."
     },
+    "passwordSet": {
+      "subject": "Tu contraseña ha cambiado",
+      "body": "Un administrador del sitio estableció una contraseña nueva para tu cuenta. Se cerró la sesión en todos tus dispositivos y la próxima vez entrarás con la contraseña nueva, que te dará el administrador.",
+      "advice": "Cuando entres, te recomendamos elegir tu propia contraseña en la página de tu cuenta. Si no sabías de este cambio, contacta con la administración del sitio.",
+      "link": "Mi cuenta"
+    },
     "verify": {
       "subject": "Verifica tu dirección de correo",
       "welcome": "Te damos la bienvenida.",

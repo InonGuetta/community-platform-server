@@ -23,6 +23,12 @@
       "validity": "Le lien est valable une heure et ne peut servir qu'une fois.",
       "ignore": "Si vous n'avez pas demandé de réinitialisation, vous pouvez ignorer ce message — rien n'a changé sur votre compte."
     },
+    "passwordSet": {
+      "subject": "Votre mot de passe a été modifié",
+      "body": "Un administrateur du site a défini un nouveau mot de passe pour votre compte. Vous avez été déconnecté de tous vos appareils ; la prochaine connexion se fera avec le nouveau mot de passe, que l'administrateur vous communiquera.",
+      "advice": "Une fois connecté, nous vous conseillons de choisir votre propre mot de passe sur la page de votre compte. Si vous n'étiez pas au courant de ce changement, contactez l'administration du site.",
+      "link": "Mon compte"
+    },
     "verify": {
       "subject": "Vérification de votre adresse e-mail",
       "welcome": "Bienvenue.",

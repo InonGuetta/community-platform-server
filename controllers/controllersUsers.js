@@ -1,6 +1,8 @@
 // @ts-check
 import * as servicesUsers from "../services/servicesUsers.js";
-import { sendRoleDecisionEmail, sendVerificationEmail } from "../lib/mailer.js";
+import {
+  sendPasswordResetEmail, sendPasswordSetByAdminEmail, sendRoleDecisionEmail, sendVerificationEmail,
+} from "../lib/mailer.js";
 import { issueVerificationToken } from "../services/servicesAuth.js";
 
 export const getAllUsers = async (req, res) => {
@@ -34,6 +36,22 @@ export const updateUser = async (req, res) => {
 export const deleteUser = async (req, res) => {
   const result = await servicesUsers.deleteUser(req.params.id);
   res.status(200).json(result);
+};
+
+// The member is told, by a mail that never holds the password itself. Not
+// awaited: the password is already changed whether or not the mail goes out.
+export const setPassword = async (req, res) => {
+  const user = await servicesUsers.setUserPassword(req.params.id, req.body?.password, req.user.id);
+  sendPasswordSetByAdminEmail(user.email, user.locale).catch(() => {});
+  res.status(200).json({ id: user.id });
+};
+
+// Awaited, unlike every other mail here: the mail IS the action, and an admin
+// told "sent" when it was not would leave the member waiting for nothing.
+export const sendResetLink = async (req, res) => {
+  const { id, email, locale, token } = await servicesUsers.createResetLinkFor(req.params.id, req.user.id);
+  const sent = await sendPasswordResetEmail(email, token, locale);
+  res.status(200).json({ id, sent });
 };
 
 // ── Role approval ───────────────────────────────────────────────────────────

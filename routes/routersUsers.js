@@ -21,6 +21,8 @@ router.post("/:id/reject", validateIntParam("id"), controllersUsers.rejectUser);
 router.get("/:id", validateIntParam("id"), controllersUsers.getUserById);
 router.post("/create-user", controllersUsers.createUser);
 router.put("/update-user/:id", validateIntParam("id"), controllersUsers.updateUser);
+router.put("/:id/password", validateIntParam("id"), controllersUsers.setPassword);
+router.post("/:id/reset-link", validateIntParam("id"), controllersUsers.sendResetLink);
 router.delete("/delete-user/:id", validateIntParam("id"), controllersUsers.deleteUser);
 
 export default router;

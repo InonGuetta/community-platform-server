@@ -23,6 +23,12 @@
       "validity": "The link is valid for one hour and can be used once.",
       "ignore": "If you didn't ask to reset your password, you can ignore this message — nothing has changed on your account."
     },
+    "passwordSet": {
+      "subject": "Your password was changed",
+      "body": "A site administrator set a new password for your account. You have been signed out on every device, and your next sign-in uses the new password, which the administrator will give you.",
+      "advice": "Once you are in, we recommend choosing a password of your own on your account page. If you did not know about this change, contact the site's administrators.",
+      "link": "My account"
+    },
     "verify": {
       "subject": "Verify your email address",
       "welcome": "Welcome.",

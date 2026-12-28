@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   passwordResetEmail,
+  passwordSetByAdminEmail,
   verificationEmail,
   donationReceiptEmail,
   roleDecisionEmail,
@@ -17,6 +18,7 @@ import { translate, forLocale, hebrewKeys } from "../lib/i18n.js";
 
 const ALL = () => [
   passwordResetEmail("tok", "he"),
+  passwordSetByAdminEmail("he"),
   verificationEmail("tok", "he"),
   donationReceiptEmail({ amountCents: 1800, currency: "ILS", donationId: 7, at: "2026-11-01", locale: "he" }),
   roleDecisionEmail({ approved: true, role: "lecturer", locale: "he" }),

@@ -4,7 +4,8 @@ import { pool } from "../db/pool.js";
 import { withTransaction } from "../db/transaction.js";
 import { notFound, badRequest, conflict, ERROR_CODES } from "../lib/AppError.js";
 import { assertUsableEmail, normalizeEmail } from "../lib/validate.js";
-import { assertUsablePassword, cleanDisplayName, GARBLED_CHAR } from "./servicesAuth.js";
+import { assertUsablePassword, cleanDisplayName, GARBLED_CHAR, issueResetToken, TOKEN_PURPOSE } from "./servicesAuth.js";
+import { logger } from "../lib/logger.js";
 import { isAdmin } from "../lib/permissions.js";
 import { maskPhone } from "../lib/phone.js";
 
@@ -19,7 +20,8 @@ export const getAllUsers = async () => {
     // and a separate "pending" call would make the two disagree while it loaded.
     `SELECT id, email, role, display_name, avatar_url, created_at, is_active,
             requested_role, approval_status, approved_by, approved_at, rejection_reason,
-            phone_e164, phone_verified_at
+            phone_e164, phone_verified_at,
+            password_hash IS NOT NULL AS has_password
      FROM users ORDER BY created_at DESC`
   );
   // A verified number, MASKED (migration 054, PRD AUTH-13): enough for an admin
@@ -200,6 +202,68 @@ export const updateUser = async (id, data, adminId = null) => {
 export const deleteUser = async (id) => {
   await updateUserRow(id, { isActive: false });
   return { deleted: true, id };
+};
+
+// ── A member's password, reset by an admin ──────────────────────────────────
+//
+// A password can be replaced here and never read: only its bcrypt hash is
+// stored. Two ways, and both ask the same questions of the account first.
+
+// Not your own: changing it asks for the current password (changePassword), and
+// this door would let anyone at an admin's open session skip that. Not a
+// deactivated account, which cannot sign in with any password. Not a
+// provider-only one, for the reason requestPasswordReset gives.
+/**
+ * @param {{ query: Function }} db  pool, or the client of a transaction
+ * @param {number|string} id
+ * @param {number|string} adminId
+ */
+const accountToReset = async (db, id, adminId) => {
+  if (Number(id) === Number(adminId)) throw badRequest("Change your own password from your profile");
+  const { rows } = await db.query(
+    "SELECT id, email, locale, is_active, password_hash IS NOT NULL AS has_password FROM users WHERE id=$1",
+    [id]
+  );
+  const user = rows[0];
+  if (!user) throw notFound("User not found");
+  if (!user.is_active) throw badRequest("This account is deactivated");
+  if (!user.has_password) {
+    throw badRequest(
+      "This account signs in through Google, Apple or LinkedIn and has no password to change",
+      ERROR_CODES.NO_PASSWORD_SET
+    );
+  }
+  return { id: user.id, email: user.email, locale: user.locale };
+};
+
+// password_changed_at ends every session the account has open, and a reset link
+// still in an inbox stops working — but not a verification link, which proves an
+// address and has nothing to do with the password.
+/** @param {number|string} id @param {unknown} password @param {number|string} adminId */
+export const setUserPassword = async (id, password, adminId) => {
+  assertUsablePassword(password);
+  const hash = await bcrypt.hash(/** @type {string} */ (password), 12);
+  const user = await withTransaction(async (client) => {
+    const account = await accountToReset(client, id, adminId);
+    await client.query("UPDATE users SET password_hash=$1, password_changed_at=NOW() WHERE id=$2", [hash, account.id]);
+    await client.query(
+      "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND purpose=$2 AND used_at IS NULL",
+      [account.id, TOKEN_PURPOSE.RESET]
+    );
+    return account;
+  });
+  logger.info(`[users] admin ${adminId} set a new password for user ${user.id}`);
+  return user;
+};
+
+// The token is for the mail only; the controller never returns it, or an admin
+// could spend the link in the member's place.
+/** @param {number|string} id @param {number|string} adminId */
+export const createResetLinkFor = async (id, adminId) => {
+  const user = await accountToReset(pool, id, adminId);
+  const token = await issueResetToken(user.id);
+  logger.info(`[users] admin ${adminId} asked for a password reset link for user ${user.id}`);
+  return { ...user, token };
 };
 
 // ── Names stored without their encoding (UI_UX_FIXES 5.3) ───────────────────

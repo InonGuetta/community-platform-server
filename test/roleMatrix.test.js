@@ -89,6 +89,8 @@ const MATRIX = {
   "get /api/users/:id": ADMIN,
   "post /api/users/create-user": ADMIN,
   "put /api/users/update-user/:id": ADMIN,
+  "put /api/users/:id/password": ADMIN,
+  "post /api/users/:id/reset-link": ADMIN,
   "delete /api/users/delete-user/:id": ADMIN,
 
   // ── Media ── reading follows lib/permissions.js; writing is a lecturer's,
