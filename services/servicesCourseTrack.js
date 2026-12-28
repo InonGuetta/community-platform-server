@@ -114,7 +114,7 @@ export const removeLessonFromCourse = async (courseId, mediaId) => {
 export const getCourseReport = async (courseId) => {
   const [lessons, students, progress] = await Promise.all([
     pool.query(
-      `SELECT id, title, duration_seconds, is_published
+      `SELECT id, title, duration_seconds, is_published, created_at
          FROM media_items
         WHERE course_id = $1 AND media_type <> 'text'
         ORDER BY course_position NULLS LAST, created_at, id`,
@@ -180,7 +180,7 @@ export const buildCourseReport = (lessons, students, progress) => {
   });
 
   const reportLessons = lessons.map((l) => ({
-    id: l.id, title: l.title, duration_seconds: l.duration_seconds, is_published: l.is_published,
+    id: l.id, title: l.title, duration_seconds: l.duration_seconds, is_published: l.is_published, created_at: l.created_at,
     completedBy: reportStudents.filter((s) => s.cells[l.id].status === "done").length,
   }));
 

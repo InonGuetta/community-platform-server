@@ -122,10 +122,10 @@
         "removedSubject": "Vous avez été retiré du cours {{course}}",
         "removed": "Vous avez été retiré du cours « {{course}} », et ses leçons ne vous sont plus ouvertes. S'il s'agit d'une erreur, contactez l'enseignant.",
         "assignedSubject": "Vous enseignez maintenant le cours {{course}}",
-        "assigned": "Le cours « {{course}} » vous a été confié. Sur sa page, vous pouvez ajouter des leçons et des étudiants et créer un code d'inscription.",
+        "assigned": "Le cours « {{course}} » vous a été confié. Sur sa page, vous pouvez ajouter des leçons et des élèves et créer un code d'inscription.",
         "announcementSubject": "Un message du cours {{course}}",
-        "announcementFrom": "{{name}} a écrit à tous les étudiants du cours « {{course}} » :",
-        "announcement": "Un message à tous les étudiants du cours « {{course}} » :"
+        "announcementFrom": "{{name}} a écrit à tous les élèves du cours « {{course}} » :",
+        "announcement": "Un message à tous les élèves du cours « {{course}} » :"
       }
     },
     "unsubscribe": {
