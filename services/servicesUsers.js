@@ -2,7 +2,7 @@
 import bcrypt from "bcryptjs";
 import { pool } from "../db/pool.js";
 import { withTransaction } from "../db/transaction.js";
-import { notFound, badRequest, conflict, ERROR_CODES } from "../lib/AppError.js";
+import { notFound, badRequest, conflict, forbidden, ERROR_CODES } from "../lib/AppError.js";
 import { assertUsableEmail, normalizeEmail } from "../lib/validate.js";
 import { assertUsablePassword, cleanDisplayName, GARBLED_CHAR, issueResetToken, TOKEN_PURPOSE } from "./servicesAuth.js";
 import { logger } from "../lib/logger.js";
@@ -210,7 +210,8 @@ export const deleteUser = async (id) => {
 // stored. Two ways, and both ask the same questions of the account first.
 
 // Not your own: changing it asks for the current password (changePassword), and
-// this door would let anyone at an admin's open session skip that. Not a
+// this door would let anyone at an admin's open session skip that. Not another
+// admin's: only a lecturer's or a student's (the owner's decision). Not a
 // deactivated account, which cannot sign in with any password. Not a
 // provider-only one, for the reason requestPasswordReset gives.
 /**
@@ -221,11 +222,12 @@ export const deleteUser = async (id) => {
 const accountToReset = async (db, id, adminId) => {
   if (Number(id) === Number(adminId)) throw badRequest("Change your own password from your profile");
   const { rows } = await db.query(
-    "SELECT id, email, locale, is_active, password_hash IS NOT NULL AS has_password FROM users WHERE id=$1",
+    "SELECT id, email, role, locale, is_active, password_hash IS NOT NULL AS has_password FROM users WHERE id=$1",
     [id]
   );
   const user = rows[0];
   if (!user) throw notFound("User not found");
+  if (isAdmin(user)) throw forbidden("Another admin's password cannot be reset");
   if (!user.is_active) throw badRequest("This account is deactivated");
   if (!user.has_password) {
     throw badRequest(

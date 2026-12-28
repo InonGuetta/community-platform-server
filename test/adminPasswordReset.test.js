@@ -11,7 +11,7 @@ import { ERROR_CODES } from "../lib/AppError.js";
 // An admin gives a member a way back in: a new password, or a reset link by mail.
 
 const ADMIN_ID = 1;
-const MEMBER = { id: 5, email: "member@example.com", locale: "he", is_active: true, has_password: true };
+const MEMBER = { id: 5, email: "member@example.com", role: "student", locale: "he", is_active: true, has_password: true };
 
 const answer = (user) => (text) => (/FROM users WHERE id=/i.test(text) ? { rows: user ? [user] : [] } : { rows: [] });
 const writes = (db) => db.calls.filter((c) => /^\s*(UPDATE|INSERT)/i.test(c.text));
@@ -36,6 +36,16 @@ test("the new password is stored hashed, ends open sessions and burns reset link
   }
 });
 
+test("a lecturer's password can be reset too", async () => {
+  const db = stubPoolConnect(pool, answer({ ...MEMBER, role: "lecturer" }));
+  try {
+    await setUserPassword(5, "a new password", ADMIN_ID);
+    assert.equal(writes(db).length, 2);
+  } finally {
+    db.restore();
+  }
+});
+
 test("a short or missing password is refused before the database is touched", async () => {
   const db = stubPoolConnect(pool, answer(MEMBER));
   try {
@@ -51,6 +61,7 @@ test("a short or missing password is refused before the database is touched", as
 const REFUSED = [
   ["your own account", MEMBER, 5, { statusCode: 400 }],
   ["an account that does not exist", null, ADMIN_ID, { statusCode: 404 }],
+  ["another admin", { ...MEMBER, role: "admin" }, ADMIN_ID, { statusCode: 403 }],
   ["a deactivated account", { ...MEMBER, is_active: false }, ADMIN_ID, { statusCode: 400 }],
   ["a provider-only account", { ...MEMBER, has_password: false }, ADMIN_ID, { code: ERROR_CODES.NO_PASSWORD_SET }],
 ];
