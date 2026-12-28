@@ -12,20 +12,16 @@ import { forbidden, badRequest } from "../lib/AppError.js";
 // lib/permissions.js since uploads need the same rule — see canManageCourse.
 import { assertCanManageCourse, canManageCourse, isAdmin, isPrivileged } from "../lib/permissions.js";
 
-// What a reader who does not manage courses gets. student_count is withheld for
-// the reason getStudentCourses already gives — a student has no business knowing
-// who else is enrolled — which the catalogue was quietly contradicting by
-// carrying it on every row. Same shape as publicMedia/publicSession.
-//
-// The join code and the queue behind it (PRD ROST-9) are narrower still: only
-// whoever manages THIS course sees them. A code shown in the catalogue would
-// hand every signed-in user — and every other lecturer — the way in.
+// The catalogue row as this reader may see it: what is about running a course —
+// how many study in it, its join code, how many wait to join (PRD ROST-9) — goes
+// only to whoever manages THIS course. A colleague's course is listed for a
+// lecturer without them, as it is for a student: a code in the catalogue would
+// hand every signed-in user the way in, and the numbers are its lecturer's.
+// Same shape as publicMedia/publicSession.
 const publicCourse = (user) => (course) => {
-  const { join_code, pending_join_count, ...rest } = course;
-  const managed = canManageCourse(user, course) ? { join_code, pending_join_count } : {};
-  if (isPrivileged(user)) return { ...rest, ...managed };
-  const { student_count, ...publicRest } = rest;
-  return publicRest;
+  if (canManageCourse(user, course)) return course;
+  const { join_code, pending_join_count, student_count, ...rest } = course;
+  return rest;
 };
 
 // A course seen as one of the caller's ENROLMENTS — never with its code, which
@@ -80,7 +76,9 @@ export const updateCourse = async (req, res) => {
 export const deleteCourse = async (req, res) => {
   const existing = await servicesCourses.getCourseById(req.params.id);
   assertCanManageCourse(req.user, existing);
-  const result = await servicesCourses.deleteCourse(req.params.id);
+  // A lecturer deletes an empty course — one opened by mistake. One that people
+  // study in is closed instead, and only an admin deletes it.
+  const result = await servicesCourses.deleteCourse(req.params.id, { onlyIfEmpty: !isAdmin(req.user) });
   res.status(200).json(result);
 };
 
@@ -252,6 +250,7 @@ export const getCourseLessons = async (req, res) => {
     course: {
       id: course.id, title: course.title, description: course.description,
       lecturer_id: course.lecturer_id, lecturer_name: course.lecturer_name,
+      is_active: course.is_active,
     },
     lessons,
     summary: servicesCourseTrack.trackSummary(lessons),

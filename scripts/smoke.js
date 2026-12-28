@@ -10,7 +10,7 @@ import { MEDIA_SORTS } from "../lib/validate.js";
 import { getActiveSessions, getUpcomingSessions } from "../services/servicesSessions.js";
 import { getNotesByUser, getNotesWithBodies, getNotesAboutMedia } from "../services/servicesNotes.js";
 import { getPendingApprovals } from "../services/servicesUsers.js";
-import { getStudentsOfLecturer, searchEnrollableUsers, getAllCourses } from "../services/servicesCourses.js";
+import { getStudentsOfLecturer, searchEnrollableUsers, getAllCourses, deleteCourse } from "../services/servicesCourses.js";
 import {
   getBookmarksByUser, createBookmark, deleteBookmark,
 } from "../services/servicesBookmarks.js";
@@ -1136,6 +1136,12 @@ const checks = [
           "SELECT 1 FROM enrollments WHERE course_id = $1 AND student_id = $2", [course.id, joiner.id]
         );
         if (enrolled.length !== 1) throw new Error("approving did not enrol");
+
+        // Now in use: a lecturer's delete is refused, an admin's goes through.
+        const refused = await deleteCourse(course.id, { onlyIfEmpty: true }).then(() => null, (err) => err);
+        if (refused?.code !== "COURSE_NOT_EMPTY") throw new Error("a lecturer could delete a course with a student in it");
+        await deleteCourse(course.id);
+        if ((await getAllCourses()).some((c) => c.id === course.id)) throw new Error("the course outlived its delete");
         return `code ${code.length} chars, request filed once, listed, approved into the roster (rolled back)`;
       } finally {
         pool.query = original.query;

@@ -5,7 +5,7 @@ import request from "supertest";
 import jwt from "jsonwebtoken";
 import { createApp } from "../app.js";
 import { pool } from "../db/pool.js";
-import { stubPoolQuery } from "./setup.js";
+import { stubPoolQuery, stubPoolConnect } from "./setup.js";
 import { transcriptionQueue } from "../queue/transcriptionQueue.js";
 import { llmQueue } from "../queue/llmQueue.js";
 
@@ -84,6 +84,9 @@ test("how many wait to join is told to the course's lecturer and an admin only",
       const course = Array.isArray(res.body) ? res.body[0] : res.body;
       assert.equal("pending_join_count" in course, sees, `${caller.email} ${path} pending_join_count`);
       assert.equal("join_code" in course, sees, `${caller.email} ${path} join_code`);
+      // How many study in it is its lecturer's too; that it exists is everyone's.
+      assert.equal("student_count" in course, sees, `${caller.email} ${path} student_count`);
+      assert.equal(course.media_count, 3);
     }
   }
 });
@@ -106,5 +109,98 @@ test("a course's queue, roster and report answer nobody but its lecturer or an a
   for (const caller of [OWNER, ADMIN]) {
     const { res } = await as(caller, "get", "/api/courses/4/join-requests");
     assert.equal(res.status, 200, caller.email);
+  }
+});
+
+// ── Deleting and closing ────────────────────────────────────────────────────
+
+// A published lesson with no course is the general library, open to every
+// student — so what the delete does to the lessons is the point here.
+const remove = async (caller, { inUse, exists = true } = {}) => {
+  const queries = stubPoolQuery(pool, (text) => {
+    if (/FROM courses/i.test(text)) return { rows: exists ? [COURSE] : [] };
+    if (/FROM users/i.test(text)) return { rows: [caller] };
+    return { rows: [] };
+  });
+  const tx = stubPoolConnect(pool, (text) => {
+    if (/FOR UPDATE/i.test(text)) return { rows: [{ id: COURSE.id }] };
+    if (/AS in_use/i.test(text)) return { rows: [{ in_use: inUse }] };
+    if (/UPDATE media_items/i.test(text)) return { rows: [], rowCount: 3 };
+    return { rows: [], rowCount: 1 };
+  });
+  try {
+    const res = await request(app).delete("/api/courses/4").set("Cookie", cookieFor(caller));
+    return { res, sent: tx.calls.map((c) => c.text.trim()) };
+  } finally {
+    queries.restore();
+    tx.restore();
+  }
+};
+const indexOf = (sent, pattern) => sent.findIndex((text) => pattern.test(text));
+
+test("deleting a course turns its lessons into drafts first, in the same transaction", async () => {
+  const { res, sent } = await remove(ADMIN, { inUse: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.lessonsUnpublished, 3);
+  const drafts = indexOf(sent, /UPDATE media_items SET is_published = FALSE WHERE course_id = \$1/);
+  const deleted = indexOf(sent, /^DELETE FROM courses/);
+  assert.ok(drafts > indexOf(sent, /^BEGIN$/), "inside the transaction");
+  assert.ok(drafts < deleted, "while the lessons still name the course");
+  assert.ok(deleted < indexOf(sent, /^COMMIT$/));
+});
+
+test("a lecturer deletes their own empty course, and is refused one in use", async () => {
+  assert.equal((await remove(OWNER, { inUse: false })).res.status, 200);
+
+  const { res, sent } = await remove(OWNER, { inUse: true });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.code, "COURSE_NOT_EMPTY");
+  assert.equal(indexOf(sent, /^(DELETE|UPDATE)/), -1, "nothing was changed");
+  assert.ok(sent.includes("ROLLBACK"));
+});
+
+test("a colleague and a student delete nothing, empty or not", async () => {
+  for (const caller of [OTHER, STUDENT]) {
+    const { res, sent } = await remove(caller, { inUse: false });
+    assert.equal(res.status, 403, caller.email);
+    assert.deepEqual(sent, []);
+  }
+});
+
+test("closing and reopening a course is its lecturer's or an admin's", async () => {
+  for (const [caller, status] of [[OWNER, 200], [ADMIN, 200], [OTHER, 403], [STUDENT, 403]]) {
+    const queries = stubPoolQuery(pool, (text) => {
+      if (/UPDATE courses/i.test(text)) return { rows: [{ id: 4 }] };
+      if (/FROM courses/i.test(text)) return { rows: [COURSE] };
+      if (/FROM users/i.test(text)) return { rows: [caller] };
+      return { rows: [] };
+    });
+    try {
+      const res = await request(app).put("/api/courses/4").set("Cookie", cookieFor(caller)).send({ isActive: false });
+      assert.equal(res.status, status, caller.email);
+      const update = queries.calls.find((c) => /UPDATE courses/i.test(c.text));
+      assert.equal(update?.params[3], status === 200 ? false : undefined);
+    } finally {
+      queries.restore();
+    }
+  }
+});
+
+test("an enrolled student still follows a closed course, and is told it is closed", async () => {
+  const queries = stubPoolQuery(pool, (text) => {
+    if (/SELECT course_id FROM enrollments/i.test(text)) return { rows: [{ course_id: 4 }] };
+    if (/FROM media_items/i.test(text) && !/FROM courses/i.test(text)) return { rows: [{ id: 1, title: "שיעור", media_type: "audio" }] };
+    if (/FROM courses/i.test(text)) return { rows: [{ ...COURSE, is_active: false }] };
+    if (/FROM users/i.test(text)) return { rows: [STUDENT] };
+    return { rows: [] };
+  });
+  try {
+    const res = await request(app).get("/api/courses/4/lessons").set("Cookie", cookieFor(STUDENT));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.course.is_active, false);
+    assert.equal(res.body.lessons.length, 1);
+    assert.equal("join_code" in res.body.course, false);
+  } finally {
+    queries.restore();
   }
 });

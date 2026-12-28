@@ -1,5 +1,6 @@
 // @ts-check
 import { pool } from "../db/pool.js";
+import { withTransaction } from "../db/transaction.js";
 import { notFound, badRequest, conflict, ERROR_CODES } from "../lib/AppError.js";
 import { escapeLike } from "../lib/sqlLike.js";
 import { requireTitle } from "../lib/validate.js";
@@ -8,14 +9,16 @@ const TITLE_MAX = 255; // matches VARCHAR(255)
 
 // Counts come from the list query itself rather than a second round trip per
 // course, so the management screen can show "how many students / how many
-// lessons" without an N+1.
+// lessons" without an N+1. The waiting requests are counted exactly as
+// getPendingJoinRequests lists them — a deactivated account's is in neither, or
+// the card would promise a request its own dialog does not show.
 const LIST_COLUMNS = `
   c.*,
   u.display_name AS lecturer_name,
   (SELECT COUNT(*)::int FROM enrollments e WHERE e.course_id = c.id) AS student_count,
   (SELECT COUNT(*)::int FROM media_items m WHERE m.course_id = c.id) AS media_count,
-  (SELECT COUNT(*)::int FROM course_join_requests r
-    WHERE r.course_id = c.id AND r.status = 'pending') AS pending_join_count`;
+  (SELECT COUNT(*)::int FROM course_join_requests r JOIN users ru ON ru.id = r.user_id
+    WHERE r.course_id = c.id AND r.status = 'pending' AND ru.is_active = TRUE) AS pending_join_count`;
 
 // The catalogue. `activeOnly` is for a reader who does not manage courses: a
 // closed course is an administrative state, not something to browse. The
@@ -95,13 +98,39 @@ export const updateCourse = async (id, data) => {
 };
 
 // Enrollments cascade away with the course; media does not — its course_id is
-// set to NULL, which returns those lessons to the general library rather than
-// deleting somebody's uploads along with the course.
-export const deleteCourse = async (id) => {
-  const result = await pool.query("DELETE FROM courses WHERE id=$1 RETURNING id", [id]);
-  if (result.rows.length === 0) throw notFound("Course not found", ERROR_CODES.COURSE_NOT_FOUND);
-  return { deleted: true, id: result.rows[0].id };
-};
+// set to NULL rather than somebody's uploads being deleted with the course.
+//
+// But a published lesson with no course is the general library, which EVERY
+// student sees (lib/permissions.js). So the course's lessons go back to drafts
+// first, in the same transaction: what was for one course's students is seen by
+// its uploader and the admins until somebody publishes it again on purpose.
+//
+// `onlyIfEmpty` is a lecturer's delete: a course with students or lessons is
+// refused, and closed instead (is_active). The row is locked before it is
+// counted, so nobody can be enrolled between the count and the delete.
+export const deleteCourse = async (id, { onlyIfEmpty = false } = {}) =>
+  withTransaction(async (client) => {
+    const { rows } = await client.query("SELECT id FROM courses WHERE id = $1 FOR UPDATE", [id]);
+    if (rows.length === 0) throw notFound("Course not found", ERROR_CODES.COURSE_NOT_FOUND);
+
+    if (onlyIfEmpty) {
+      const { rows: [used] } = await client.query(
+        `SELECT EXISTS (SELECT 1 FROM enrollments WHERE course_id = $1)
+             OR EXISTS (SELECT 1 FROM media_items WHERE course_id = $1) AS in_use`,
+        [id]
+      );
+      if (used?.in_use) {
+        throw conflict("A course with students or lessons can only be closed", ERROR_CODES.COURSE_NOT_EMPTY);
+      }
+    }
+
+    const { rowCount } = await client.query(
+      "UPDATE media_items SET is_published = FALSE WHERE course_id = $1 AND is_published = TRUE",
+      [id]
+    );
+    await client.query("DELETE FROM courses WHERE id = $1", [id]);
+    return { deleted: true, id: rows[0].id, lessonsUnpublished: rowCount ?? 0 };
+  });
 
 // ── Enrollments ─────────────────────────────────────────────────────────────
 
