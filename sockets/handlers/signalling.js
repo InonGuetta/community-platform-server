@@ -31,7 +31,8 @@ const relaySignal = (io, socket, event, to, body) => {
     return;
   }
   traceOut(to, event);
-  io.to(to).emit(event, { from: socket.id, ...body });
+  // The name comes from the verified row, like a chat message's.
+  io.to(to).emit(event, { from: socket.id, displayName: socket.user?.displayName ?? null, ...body });
 };
 
 export const registerSignallingHandlers = (io, socket) => {

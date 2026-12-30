@@ -34,6 +34,9 @@ export const SOCKET_EVENTS = {
   // Server → client
   USER_JOINED: "user-joined",
   USER_LEFT: "user-left",
+  // { mode: "mesh" } or { mode: "sfu", url, token } — to a socket just admitted
+  // to a room, before anything else about the room (server lib/liveKit.js).
+  MEDIA_ACCESS: "media-access",
   SESSION_ENDED: "session-ended",
   JOIN_ERROR: "join-error",
   SESSION_ERROR: "session-error",

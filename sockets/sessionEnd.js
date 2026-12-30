@@ -2,6 +2,7 @@
 import { finishOpenRecordings } from "../services/servicesSessionRecordings.js";
 import { SOCKET_EVENTS } from "./socketEvents.js";
 import { traceOut } from "./socketShared.js";
+import { closeMediaRoom } from "../lib/liveKit.js";
 import { recordingRooms } from "./recordingRooms.js";
 
 // Ending a room: tell everyone in it, then take every socket OUT of it. The
@@ -32,7 +33,8 @@ export const setLiveIo = (io) => { liveIo = io; };
 // UPDATE's WHERE clause is the host check. What follows is the same, and is
 // here, in this order:
 //
-//   1. the room is told SESSION_ENDED and emptied (closeRoom);
+//   1. the room is told SESSION_ENDED and emptied (closeRoom), and its media
+//      on the media server, if there is one, is closed (closeMediaRoom);
 //   2. a recording still open is joined from what reached the server (PRD
 //      REC-1). finishOpenRecordings never throws, so the session is ended
 //      whatever happens to the recording.
@@ -45,5 +47,6 @@ export const setLiveIo = (io) => { liveIo = io; };
  */
 export const afterSessionEnded = async (session, io = liveIo) => {
   if (io && session.room_token) closeRoom(io, session.room_token);
+  if (session.room_token) void closeMediaRoom(session.room_token);
   await finishOpenRecordings(session.id);
 };

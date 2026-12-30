@@ -7,6 +7,7 @@
 //   socketShared.js       tracing, safe registration, the socket's room
 //   recordingRooms.js     which rooms are being recorded, and who consented
 //   sessionEnd.js         what follows a session's row being ended
+//   departures.js         leaving, and the wait before a drop counts as leaving
 //   handlers/room.js      joining, leaving, a dropped connection
 //   handlers/recording.js the recording's start, stop and consent
 //   handlers/chat.js      the room's chat
@@ -21,7 +22,8 @@ import { env } from "../lib/env.js";
 import { SOCKET_LIFECYCLE } from "./socketEvents.js";
 import { authenticateSocket } from "./socketAuth.js";
 import { setLiveIo } from "./sessionEnd.js";
-import { registerRoomHandlers, registerDisconnectHandlers } from "./handlers/room.js";
+import { RECOVERY_MS } from "./departures.js";
+import { registerRoomHandlers, registerDisconnectHandlers, resumeRooms } from "./handlers/room.js";
 import { registerRecordingHandlers } from "./handlers/recording.js";
 import { registerChatHandlers } from "./handlers/chat.js";
 import { registerSignallingHandlers } from "./handlers/signalling.js";
@@ -39,6 +41,13 @@ export { sharesRoomWith } from "./handlers/signalling.js";
 export const initSockets = (httpServer) => {
   const io = new Server(httpServer, {
     cors: { origin: env.clientUrl, credentials: true },
+    // A connection that dropped for a moment comes back as itself: same id,
+    // same room, and what it missed is delivered. The room is not told it left
+    // meanwhile (departures.js). The account is asked about again all the same.
+    connectionStateRecovery: { maxDisconnectionDuration: RECOVERY_MS, skipMiddlewares: false },
+    // A dead connection noticed within 25 seconds rather than 45.
+    pingInterval: 10_000,
+    pingTimeout: 15_000,
   });
   setLiveIo(io);
 
@@ -69,6 +78,7 @@ export const initSockets = (httpServer) => {
     registerSignallingHandlers(io, socket);
     registerSessionHandlers(io, socket);
     registerDisconnectHandlers(io, socket);
+    if (socket.recovered) void resumeRooms(socket);
   });
 
   return io;
