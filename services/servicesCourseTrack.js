@@ -11,6 +11,7 @@
 import { pool } from "../db/pool.js";
 import { visibleMediaSql } from "../lib/permissions.js";
 import { badRequest, notFound } from "../lib/AppError.js";
+import { escapeLike } from "../lib/sqlLike.js";
 
 // Nine tenths: the closing words of a shiur, the questions after it and the
 // last save the player did not get to make before the tab closed do not stand
@@ -96,6 +97,55 @@ export const removeLessonFromCourse = async (courseId, mediaId) => {
   );
   if (rows.length === 0) throw notFound("This lesson is not in this course");
   return { removed: true, courseId: Number(courseId), mediaId: Number(mediaId) };
+};
+
+// ── Lessons already in the archive, into the course ─────────────────────────
+//
+// Only a lesson in NO course: a lesson has one course, so taking it from another
+// would take it from that course's students — that is done on the lesson itself.
+// And only the caller's own uploads (`uploaderId`), as an edit of the lesson
+// would allow; null is an admin, who manages every lesson.
+
+const ADDABLE_LIMIT = 100;
+
+/**
+ * @param {number|null} uploaderId
+ * @param {string} [search]
+ */
+export const getAddableLessons = async (uploaderId, search) => {
+  const { rows } = await pool.query(
+    `SELECT m.id, m.title, m.media_type, m.duration_seconds, m.creator_name, m.is_published, m.created_at
+       FROM media_items m
+      WHERE m.course_id IS NULL
+        AND ($1::int IS NULL OR m.uploader_id = $1::int)
+        AND ($2::text IS NULL OR m.title ILIKE $2::text OR m.creator_name ILIKE $2::text)
+      ORDER BY m.created_at DESC, m.id DESC
+      LIMIT $3`,
+    [uploaderId, search ? `%${escapeLike(search)}%` : null, ADDABLE_LIMIT + 1]
+  );
+  return { items: rows.slice(0, ADDABLE_LIMIT), hasMore: rows.length > ADDABLE_LIMIT };
+};
+
+/**
+ * Files these lessons in the course and answers the ones that moved. Whatever
+ * may not — somebody else's, or in a course by now — is left as it is. A draft
+ * stays a draft. The credited lecturer becomes the course's, as on an upload.
+ *
+ * @param {number|string} courseId
+ * @param {number[]} mediaIds
+ * @param {number|null} uploaderId
+ */
+export const addLessonsToCourse = async (courseId, mediaIds, uploaderId) => {
+  const { rows } = await pool.query(
+    `UPDATE media_items m
+        SET course_id = c.id, course_position = NULL, lecturer_id = COALESCE(c.lecturer_id, m.lecturer_id)
+       FROM courses c
+      WHERE c.id = $1 AND m.id = ANY($2::int[]) AND m.course_id IS NULL
+        AND ($3::int IS NULL OR m.uploader_id = $3::int)
+      RETURNING m.id, m.is_published`,
+    [courseId, mediaIds, uploaderId]
+  );
+  return rows;
 };
 
 // ── The lecturer's report (PRD CRS-4) ───────────────────────────────────────

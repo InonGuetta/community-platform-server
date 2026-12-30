@@ -506,6 +506,30 @@ export const notifyNewLesson = async (mediaId) => {
   }
 };
 
+// Several lessons put into a course at once: one notice with their number, not a
+// bell and a mail for each. One lesson is the ordinary notice.
+/**
+ * @param {number[]} mediaIds published lessons, in the course already
+ * @param {{ id: number, title: string }} course
+ * @param {number} actorId
+ */
+export const notifyNewLessons = async (mediaIds, course, actorId) => {
+  if (mediaIds.length === 0) return 0;
+  if (mediaIds.length === 1) return notifyNewLesson(mediaIds[0]);
+  try {
+    const { rows } = await pool.query(
+      "SELECT student_id FROM enrollments WHERE course_id = $1 AND student_id <> $2",
+      [course.id, actorId]
+    );
+    return deliver(rows.map((row) => row.student_id), NOTIFICATION_TYPES.NEW_LESSON, {
+      lessonCount: mediaIds.length, courseId: Number(course.id), courseTitle: course.title,
+    });
+  } catch (err) {
+    logger.warn(`[notify] new lessons in course ${course.id} failed: ${err.message}`);
+    return 0;
+  }
+};
+
 // ── Preferences (NOTIF-6) ───────────────────────────────────────────────────
 
 /** The categories this user has turned the mail off for. */

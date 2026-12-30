@@ -151,6 +151,10 @@ const MATRIX = {
   "delete /api/courses/:id": LECTURER,
   "get /api/courses/:id/students": LECTURER,
   "post /api/courses/:id/students": LECTURER,
+  "post /api/courses/:id/students/bulk": LECTURER,
+  "post /api/courses/:id/students/match": LECTURER,
+  "get /api/courses/:id/addable-lessons": LECTURER,
+  "post /api/courses/:id/lessons": LECTURER,
   "get /api/courses/:id/enrollable-students": LECTURER,
   "delete /api/courses/:id/students/:studentId": LECTURER,
   // Joining by code (PRD ROST-9): anybody signed in may ask, and withdraw their

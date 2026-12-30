@@ -220,6 +220,22 @@ export const enrollStudent = async (courseId, studentId) => {
   }
 };
 
+// Several at once, in one statement: whoever is already in the course, is no
+// longer active, or is its own lecturer is left out rather than failing the
+// rest. Answers the ids that did join.
+export const enrollStudents = async (courseId, studentIds) => {
+  const { rows } = await pool.query(
+    `INSERT INTO enrollments (student_id, course_id)
+     SELECT u.id, c.id
+       FROM courses c JOIN users u ON u.id = ANY($2::int[])
+      WHERE c.id = $1 AND u.is_active = TRUE AND u.id IS DISTINCT FROM c.lecturer_id
+     ON CONFLICT (student_id, course_id) DO NOTHING
+     RETURNING student_id`,
+    [courseId, studentIds]
+  );
+  return rows.map((row) => Number(row.student_id));
+};
+
 export const unenrollStudent = async (courseId, studentId) => {
   const result = await pool.query(
     "DELETE FROM enrollments WHERE course_id=$1 AND student_id=$2 RETURNING id",
@@ -328,4 +344,37 @@ export const searchEnrollableUsers = async (courseId, query) => {
     [courseId, `%${escapeLike(term)}%`, SEARCH_LIMIT, `${escapeLike(term)}%`]
   );
   return result.rows.map((row) => ({ ...row, email: maskEmail(row.email) }));
+};
+
+// A pasted class list: which of these people are members, one answer per entry
+// in the order given. Whole addresses and whole names only — nothing here
+// completes a part of one, so a list says about somebody only what whoever
+// wrote it already knew.
+//
+//   found      one member, who can be added
+//   enrolled   in the course already (or teaching it)
+//   ambiguous  several members of that name; the search tells them apart
+//   unknown    nobody
+export const matchPeople = async (courseId, entries) => {
+  const { rows } = await pool.query(
+    `SELECT q.n::int AS n, u.id, u.display_name, u.email,
+            (e.student_id IS NOT NULL OR u.id = c.lecturer_id) AS in_course
+       FROM unnest($2::text[]) WITH ORDINALITY AS q(entry, n)
+       JOIN courses c ON c.id = $1
+       JOIN users u ON u.is_active = TRUE
+        AND (lower(u.email) = lower(q.entry)
+          OR lower(regexp_replace(btrim(u.display_name), '\\s+', ' ', 'g')) = lower(q.entry))
+       LEFT JOIN enrollments e ON e.course_id = c.id AND e.student_id = u.id
+      ORDER BY q.n, u.id`,
+    [courseId, entries]
+  );
+  return entries.map((entry, i) => {
+    const people = rows.filter((row) => row.n === i + 1);
+    const open = people.filter((row) => !row.in_course);
+    if (people.length === 0) return { entry, status: "unknown" };
+    if (open.length === 0) return { entry, status: "enrolled" };
+    if (people.length > 1) return { entry, status: "ambiguous" };
+    const [{ id, display_name, email }] = open;
+    return { entry, status: "found", user: { id, display_name, email: maskEmail(email) } };
+  });
 };

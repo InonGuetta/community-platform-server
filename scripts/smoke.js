@@ -5,12 +5,12 @@ import { getActiveUserById, updateProfile, getMe } from "../services/servicesAut
 import { removeAvatar, avatarKeyOf } from "../services/servicesAvatars.js";
 import { searchMetadata, mergeWithMetadata } from "../services/transcripts/search.js";
 import { getAllMedia, getContinueWatching, getHistory, recordView, getMediaPage, countMedia, getCreators, getCreatorProfile, saveWatchProgress, getPublicMedia } from "../services/servicesMedia.js";
-import { getCourseLessons, reorderCourseLessons, removeLessonFromCourse, trackSummary, getCourseReport } from "../services/servicesCourseTrack.js";
+import { getCourseLessons, reorderCourseLessons, removeLessonFromCourse, getAddableLessons, addLessonsToCourse, trackSummary, getCourseReport } from "../services/servicesCourseTrack.js";
 import { MEDIA_SORTS } from "../lib/validate.js";
 import { getActiveSessions, getUpcomingSessions } from "../services/servicesSessions.js";
 import { getNotesByUser, getNotesWithBodies, getNotesAboutMedia } from "../services/servicesNotes.js";
 import { getPendingApprovals } from "../services/servicesUsers.js";
-import { getStudentsOfLecturer, searchEnrollableUsers, getAllCourses, deleteCourse, getAnnouncementParties } from "../services/servicesCourses.js";
+import { getStudentsOfLecturer, searchEnrollableUsers, enrollStudents, matchPeople, getAllCourses, deleteCourse, getAnnouncementParties } from "../services/servicesCourses.js";
 import {
   getBookmarksByUser, createBookmark, deleteBookmark,
 } from "../services/servicesBookmarks.js";
@@ -1147,6 +1147,20 @@ const checks = [
           [lecturer.id, course.id]
         );
         await removeLessonFromCourse(course.id, lesson.id);
+
+        // Back in again from the archive, by its uploader and by nobody else.
+        if (!(await getAddableLessons(lecturer.id, "__smoke")).items.some((m) => m.id === lesson.id)) throw new Error("a lesson in no course is not offered to it");
+        if ((await addLessonsToCourse(course.id, [lesson.id], joiner.id)).length !== 0) throw new Error("somebody else's lesson was filed in a course");
+        if ((await addLessonsToCourse(course.id, [lesson.id], lecturer.id)).length !== 1) throw new Error("the lesson did not join the course");
+        await removeLessonFromCourse(course.id, lesson.id);
+
+        // A list of people: the one in it already is skipped, not an error.
+        const { rows: [person] } = await client.query("SELECT email FROM users WHERE id = $1", [joiner.id]);
+        const matched = await matchPeople(course.id, [person.email.toUpperCase(), "__nobody at all"]);
+        if (matched.map((m) => m.status).join() !== "enrolled,unknown") throw new Error(`the list was matched as ${matched.map((m) => m.status)}`);
+        if ((await enrollStudents(course.id, [joiner.id, lecturer.id])).length !== 0) throw new Error("the lecturer, or a student twice, was enrolled");
+        await client.query("DELETE FROM enrollments WHERE course_id = $1", [course.id]);
+        if ((await enrollStudents(course.id, [joiner.id])).length !== 1) throw new Error("adding several did not enrol");
         const { rows: [left] } = await client.query("SELECT course_id, is_published FROM media_items WHERE id = $1", [lesson.id]);
         if (left.course_id !== null || left.is_published) throw new Error("a lesson taken out of a course is not a draft");
 

@@ -3,8 +3,8 @@ import * as servicesCourses from "../services/servicesCourses.js";
 import * as servicesCourseJoin from "../services/servicesCourseJoin.js";
 import * as servicesCourseTrack from "../services/servicesCourseTrack.js";
 import { viewerScopeFor } from "../services/servicesVisibility.js";
-import { requireAnnouncement, requireIdList } from "../lib/validate.js";
-import { announceToCourse, notify, notifyAdmins, NOTIFICATION_TYPES } from "../services/servicesNotifications.js";
+import { optionalQueryString, requireAnnouncement, requireIdList, requirePeopleList } from "../lib/validate.js";
+import { announceToCourse, deliver, notify, notifyAdmins, notifyNewLessons, NOTIFICATION_TYPES } from "../services/servicesNotifications.js";
 import { optionalId } from "../lib/validate.js";
 import { forbidden, badRequest } from "../lib/AppError.js";
 // Managing a course follows the same shape as managing media: an admin may touch
@@ -153,6 +153,29 @@ export const enrollStudent = async (req, res) => {
   res.status(201).json(enrollment);
 };
 
+// Several people at once. 200 even when some — or all — were left out: the
+// answer says how many joined, and the screen reads the roster again.
+export const enrollStudents = async (req, res) => {
+  const course = await servicesCourses.getCourseById(req.params.id);
+  assertCanManageCourse(req.user, course);
+  const studentIds = requireIdList(req.body?.studentIds, "studentIds");
+  const enrolled = await servicesCourses.enrollStudents(course.id, studentIds);
+  void deliver(
+    enrolled.filter((id) => id !== Number(req.user.id)),
+    NOTIFICATION_TYPES.COURSE_ENROLLED,
+    { courseId: course.id, courseTitle: course.title }
+  );
+  res.status(200).json({ enrolled: enrolled.length, skipped: studentIds.length - enrolled.length });
+};
+
+// Who on a pasted list is a member. Adds nobody.
+export const matchStudents = async (req, res) => {
+  const course = await servicesCourses.getCourseById(req.params.id);
+  assertCanManageCourse(req.user, course);
+  const entries = requirePeopleList(req.body?.entries, "entries");
+  res.status(200).json(await servicesCourses.matchPeople(course.id, entries));
+};
+
 export const unenrollStudent = async (req, res) => {
   const course = await servicesCourses.getCourseById(req.params.id);
   assertCanManageCourse(req.user, course);
@@ -279,6 +302,25 @@ export const reorderCourseLessons = async (req, res) => {
   assertCanManageCourse(req.user, await servicesCourses.getCourseById(req.params.id));
   const mediaIds = requireIdList(req.body?.mediaIds, "mediaIds");
   res.status(200).json(await servicesCourseTrack.reorderCourseLessons(req.params.id, mediaIds));
+};
+
+// Whose lessons the caller may file: their own, or — an admin — anybody's.
+const uploaderScope = (user) => (isAdmin(user) ? null : Number(user.id));
+
+// The archive's lessons that could join this course.
+export const getAddableLessons = async (req, res) => {
+  assertCanManageCourse(req.user, await servicesCourses.getCourseById(req.params.id));
+  const search = optionalQueryString(req.query.q, "q")?.trim();
+  res.status(200).json(await servicesCourseTrack.getAddableLessons(uploaderScope(req.user), search));
+};
+
+export const addLessonsToCourse = async (req, res) => {
+  const course = await servicesCourses.getCourseById(req.params.id);
+  assertCanManageCourse(req.user, course);
+  const mediaIds = requireIdList(req.body?.mediaIds, "mediaIds");
+  const added = await servicesCourseTrack.addLessonsToCourse(course.id, mediaIds, uploaderScope(req.user));
+  void notifyNewLessons(added.filter((m) => m.is_published).map((m) => Number(m.id)), course, req.user.id);
+  res.status(200).json({ added: added.length, skipped: mediaIds.length - added.length });
 };
 
 // Taking a lesson out of the course (PRD CRS-8). The COURSE's manager, not the

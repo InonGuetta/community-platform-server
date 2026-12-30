@@ -100,6 +100,8 @@
         "link": "למפגשים"
       },
       "newLesson": {
+        "manySubject": "{{n}} שיעורים חדשים בקורס \"{{course}}\"",
+        "many": "נוספו {{n}} שיעורים חדשים לקורס \"{{course}}\".",
         "defaultTitle": "שיעור חדש",
         "by": ", מאת {{name}}",
         "subject": "שיעור חדש{{course}}: {{title}}",

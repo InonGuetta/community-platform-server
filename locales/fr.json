@@ -100,6 +100,8 @@
         "link": "Vers les séances"
       },
       "newLesson": {
+        "manySubject": "{{n}} nouvelles leçons dans « {{course}} »",
+        "many": "{{n}} nouvelles leçons ont été ajoutées au cours « {{course}} ».",
         "defaultTitle": "Un nouveau cours",
         "by": ", par {{name}}",
         "subject": "Nouveau cours{{course}} : {{title}}",

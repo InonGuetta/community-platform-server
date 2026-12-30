@@ -100,6 +100,8 @@
         "link": "A las sesiones"
       },
       "newLesson": {
+        "manySubject": "{{n}} clases nuevas en «{{course}}»",
+        "many": "Se añadieron {{n}} clases nuevas al curso «{{course}}».",
         "defaultTitle": "Una clase nueva",
         "by": ", de {{name}}",
         "subject": "Clase nueva{{course}}: {{title}}",

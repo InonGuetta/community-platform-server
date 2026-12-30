@@ -20,6 +20,13 @@ const enrollSearchLimiter = userRateLimit({
   message: "Too many searches, please try again in a minute",
 });
 
+// Checking a pasted class list. Each may name 200 people, so far fewer of them.
+const matchLimiter = userRateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: "Too many lists checked, please try again later",
+});
+
 // Typing a join code (PRD ROST-9). Per user and tight: a code is six
 // characters from 31, and this is what keeps guessing one from being a loop.
 // A real student mistypes a few times, not ten in a quarter of an hour.
@@ -74,6 +81,8 @@ router.delete("/:id", canManage, validateIntParam("id"), controllersCourses.dele
 
 router.get("/:id/students", canManage, validateIntParam("id"), controllersCourses.getCourseStudents);
 router.post("/:id/students", canManage, validateIntParam("id"), controllersCourses.enrollStudent);
+router.post("/:id/students/bulk", canManage, validateIntParam("id"), controllersCourses.enrollStudents);
+router.post("/:id/students/match", canManage, matchLimiter, validateIntParam("id"), controllersCourses.matchStudents);
 router.get(
   "/:id/enrollable-students",
   canManage,
@@ -111,6 +120,8 @@ router.post(
 // The course as a track (PRD CRS-1..3): its lessons in order with the caller's
 // progress — for anybody following it; arranging them — for its lecturer.
 router.get("/:id/lessons", validateIntParam("id"), controllersCourses.getCourseLessons);
+router.get("/:id/addable-lessons", canManage, validateIntParam("id"), controllersCourses.getAddableLessons);
+router.post("/:id/lessons", canManage, validateIntParam("id"), controllersCourses.addLessonsToCourse);
 router.put("/:id/lessons/order", canManage, validateIntParam("id"), controllersCourses.reorderCourseLessons);
 router.delete(
   "/:id/lessons/:mediaId",
