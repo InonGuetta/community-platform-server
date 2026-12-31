@@ -9,6 +9,7 @@ import { SOCKET_EVENTS, SOCKET_LIFECYCLE } from "../socketEvents.js";
 import { onEvent, traceOut, sessionRoomsOf } from "../socketShared.js";
 import { recordingRooms, recordingStatePayload, broadcastRecording, seedAnswers } from "../recordingRooms.js";
 import { announceLeft, cancelDeparture, depart, replaceDeparted } from "../departures.js";
+import { broadcastStage, enterStage, isHostOf, peopleOn, sendsIn, stagePayload } from "../lectureStages.js";
 
 // Whether admitting one more socket puts the room over its limit.
 //
@@ -62,7 +63,9 @@ export const registerRoomHandlers = (io, socket) => {
 
       // Prepared before the join: nothing may be awaited between joining and
       // counting (below).
-      const access = await mediaAccessFor({ roomToken, socketId: socket.id, displayName: socket.user.displayName });
+      const access = await mediaAccessFor({
+        roomToken, socketId: socket.id, displayName: socket.user.displayName, sends: sendsIn(roomToken, session, socket),
+      });
 
       // max_participants has been stored since the first migration and never
       // enforced anywhere.
@@ -91,8 +94,13 @@ export const registerRoomHandlers = (io, socket) => {
       }
       replaceDeparted(previousId, socket.user.id);
       socket.join(roomToken);
+      // Gone while we were asking: a closed socket joins nothing, and its
+      // departure has been and gone.
+      if (!socket.rooms.has(roomToken)) return;
       const occupants = io.sockets.adapter.rooms.get(roomToken)?.size ?? 0;
-      if (exceedsCapacity(occupants, session.max_participants)) {
+      // Never the host: a room its listeners filled first would be a lecture
+      // with nobody to give it.
+      if (exceedsCapacity(occupants, session.max_participants) && !isHostOf(session, socket.user)) {
         socket.leave(roomToken);
         logger.debug(`[socket] join refused for ${socket.id}: room full (${occupants - 1})`);
         traceOut(socket.id, SOCKET_EVENTS.JOIN_ERROR);
@@ -104,6 +112,11 @@ export const registerRoomHandlers = (io, socket) => {
       // offer reaches it.
       traceOut(socket.id, SOCKET_EVENTS.MEDIA_ACCESS);
       socket.emit(SOCKET_EVENTS.MEDIA_ACCESS, access);
+      const stage = enterStage(roomToken, session, socket);
+      if (stage) {
+        traceOut(socket.id, SOCKET_EVENTS.STAGE_STATE);
+        socket.emit(SOCKET_EVENTS.STAGE_STATE, { ...stagePayload(stage), people: peopleOn(stage) });
+      }
       // Whether the room is being recorded, told to every newcomer — also
       // when it is not, which is how a host whose connection dropped learns
       // the room has forgotten its recording and announces it again.
@@ -125,6 +138,8 @@ export const registerRoomHandlers = (io, socket) => {
         role: socket.user.role,
         displayName: socket.user.displayName,
       });
+      // The lecturer has arrived.
+      if (stage && isHostOf(session, socket.user)) broadcastStage(io, roomToken);
     } catch (err) {
       logger.error(`[socket] join-room failed: ${err.message}`);
       socket.emit(SOCKET_EVENTS.JOIN_ERROR, { message: "Could not join the session" });

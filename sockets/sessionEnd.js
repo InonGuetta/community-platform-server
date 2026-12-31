@@ -4,6 +4,7 @@ import { SOCKET_EVENTS } from "./socketEvents.js";
 import { traceOut } from "./socketShared.js";
 import { closeMediaRoom } from "../lib/liveKit.js";
 import { recordingRooms } from "./recordingRooms.js";
+import { closeStage } from "./lectureStages.js";
 
 // Ending a room: tell everyone in it, then take every socket OUT of it. The
 // broadcast alone left the sockets in the room, so a client that ignored
@@ -11,6 +12,7 @@ import { recordingRooms } from "./recordingRooms.js";
 // database says is over.
 const closeRoom = (io, roomToken) => {
   recordingRooms.delete(roomToken);
+  closeStage(roomToken);
   traceOut("room", SOCKET_EVENTS.SESSION_ENDED);
   io.to(roomToken).emit(SOCKET_EVENTS.SESSION_ENDED);
   io.in(roomToken).socketsLeave(roomToken);

@@ -13,6 +13,7 @@ import { logger } from "../lib/logger.js";
 import { SOCKET_EVENTS } from "./socketEvents.js";
 import { traceOut } from "./socketShared.js";
 import { leaveRecording } from "./recordingRooms.js";
+import { leaveStage } from "./lectureStages.js";
 
 export const RECOVERY_MS = 20_000;
 // Longer than socket.io will still restore a connection, so nobody can come
@@ -22,15 +23,16 @@ const GRACE_MS = RECOVERY_MS + 2_000;
 // The reasons for a disconnect that nobody chose.
 const DROPPED = new Set(["transport close", "transport error", "ping timeout"]);
 
-/** @type {Map<string, { userId: number, timer: NodeJS.Timeout, announce: () => void }>} */
+/** @type {Map<string, { userId: number, rooms: string[], timer: NodeJS.Timeout, announce: () => void }>} */
 const pending = new Map();
 
-/** The room hears that this socket left, and its recording answer goes with it. */
+/** The room hears that this socket left, and what the room kept of it goes with it. */
 export const announceLeft = (io, socket, room) => {
   leaveRecording(io, socket, room);
   traceOut("room", SOCKET_EVENTS.USER_LEFT);
   // The socket is out of the room, or being closed, so this reaches the others.
   socket.to(room).emit(SOCKET_EVENTS.USER_LEFT, { socketId: socket.id });
+  leaveStage(io, socket, room);
   void removeFromMediaRoom(room, socket.id);
 };
 
@@ -45,8 +47,14 @@ export const depart = (io, socket, rooms, reason) => {
   logger.debug(`[socket] ${socket.id} dropped (${reason}) — waiting for it to come back`);
   const timer = setTimeout(announce, GRACE_MS);
   timer.unref();
-  pending.set(socket.id, { userId: socket.user.id, timer, announce });
+  pending.set(socket.id, { userId: socket.user.id, rooms, timer, announce });
 };
+
+/**
+ * Dropped, and may still come back to this room. socket.io keeps what is sent
+ * to it meanwhile and delivers it then, so the room goes on speaking to it.
+ */
+export const isAwaited = (socketId, room) => pending.get(socketId)?.rooms.includes(room) ?? false;
 
 /** It came back in time: nobody was told anything, and nobody will be. */
 export const cancelDeparture = (socketId) => {

@@ -6,12 +6,14 @@
 //   socketAuth.js         the handshake — who the socket is, from the cookie
 //   socketShared.js       tracing, safe registration, the socket's room
 //   recordingRooms.js     which rooms are being recorded, and who consented
+//   lectureStages.js      who may be seen and heard in a lecture
 //   sessionEnd.js         what follows a session's row being ended
 //   departures.js         leaving, and the wait before a drop counts as leaving
 //   handlers/room.js      joining, leaving, a dropped connection
 //   handlers/recording.js the recording's start, stop and consent
 //   handlers/chat.js      the room's chat
 //   handlers/signalling.js the WebRTC offers, answers and candidates
+//   handlers/stage.js     a lecture's raised hands and the floor
 //   handlers/session.js   the host ending the session
 //
 // What other modules and the tests import is re-exported here, so they keep
@@ -27,6 +29,7 @@ import { registerRoomHandlers, registerDisconnectHandlers, resumeRooms } from ".
 import { registerRecordingHandlers } from "./handlers/recording.js";
 import { registerChatHandlers } from "./handlers/chat.js";
 import { registerSignallingHandlers } from "./handlers/signalling.js";
+import { registerStageHandlers } from "./handlers/stage.js";
 import { registerSessionHandlers } from "./handlers/session.js";
 
 export { authenticateSocket } from "./socketAuth.js";
@@ -76,6 +79,7 @@ export const initSockets = (httpServer) => {
     registerRecordingHandlers(io, socket);
     registerChatHandlers(io, socket);
     registerSignallingHandlers(io, socket);
+    registerStageHandlers(io, socket);
     registerSessionHandlers(io, socket);
     registerDisconnectHandlers(io, socket);
     if (socket.recovered) void resumeRooms(socket);

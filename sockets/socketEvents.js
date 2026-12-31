@@ -31,6 +31,12 @@ export const SOCKET_EVENTS = {
   RECORDING_STOPPED: "recording-stopped",
   RECORDING_CONSENT: "recording-consent",
 
+  // A lecture (PRD LIVE-9): a session of the "webinar" type, in which only the
+  // host is seen and heard. A listener raises a hand — { raised }, false also
+  // gives back the floor — and the host answers: { socketId, allowed }.
+  RAISE_HAND: "raise-hand",
+  GIVE_FLOOR: "give-floor",
+
   // Server → client
   USER_JOINED: "user-joined",
   USER_LEFT: "user-left",
@@ -42,6 +48,9 @@ export const SOCKET_EVENTS = {
   SESSION_ERROR: "session-error",
   // { active, recordingId, hostSocketId, consented: [socketId], declined: [socketId] }
   RECORDING_STATE: "recording-state",
+  // A lecture's stage: { hosts: [socketId], speakers: [{ socketId, by }],
+  // hands: [socketId], full } — and, to a newcomer, people: [{ socketId, displayName }].
+  STAGE_STATE: "stage-state",
 
   // WebRTC signalling, relayed in both directions
   OFFER: "offer",

@@ -4,6 +4,8 @@
 import { logger } from "../../lib/logger.js";
 import { SOCKET_EVENTS } from "../socketEvents.js";
 import { onEvent, traceOut, sessionRoomsOf } from "../socketShared.js";
+import { isAwaited } from "../departures.js";
+import { mayConnect } from "../lectureStages.js";
 
 // Signalling is addressed by socket id, and the id used to be taken at face
 // value: `io.to(to).emit(...)` will deliver to ANY connected socket, so any
@@ -13,7 +15,9 @@ import { onEvent, traceOut, sessionRoomsOf } from "../socketShared.js";
 // that actually move data had none.
 //
 // A peer is addressable only from inside a room both sockets are in. The sender's
-// membership comes from the server's own adapter, never from the payload.
+// membership comes from the server's own adapter, never from the payload. The
+// other may be away for a moment (departures.js): what is sent then waits for
+// them. In a lecture one of the two has to be the host (lectureStages.js).
 // Exported for the tests. The io/socket shapes it touches are small — an adapter
 // with a room map, and a socket with an id and a room set — so the rule can be
 // driven over plain objects instead of a live server, the same trade the client's
@@ -21,7 +25,9 @@ import { onEvent, traceOut, sessionRoomsOf } from "../socketShared.js";
 export const sharesRoomWith = (io, socket, targetId) =>
   typeof targetId === "string" &&
   targetId !== socket.id &&
-  sessionRoomsOf(socket).some((room) => io.sockets.adapter.rooms.get(room)?.has(targetId));
+  sessionRoomsOf(socket).some((room) =>
+    (io.sockets.adapter.rooms.get(room)?.has(targetId) || isAwaited(targetId, room)) &&
+    mayConnect(room, socket.id, targetId));
 
 // One relay for the three signalling events, so the check cannot be present on
 // two of them and forgotten on the third.
